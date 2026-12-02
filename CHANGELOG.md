@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.38.1a3](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.1a3) (2026-12-02)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a2...0.38.1a3)
+
+**Merged pull requests:**
+
+- refactor: one \_match\_tier body for the three match tiers [\#365](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/365) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.38.1a2](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.1a2) (2026-12-02)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a1...0.38.1a2)
@@ -380,17 +388,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.27.2a2...0.27.2a3)
 
-**Merged pull requests:**
-
-- docs: one coherent set, every key from the code [\#263](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/263) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [0.27.2a2](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.27.2a2) (2026-09-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.27.2a1...0.27.2a2)
-
-**Merged pull requests:**
-
-- revert: exact template lines belong to padacioso, document the pipeline order [\#262](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/262) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [0.27.2a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.27.2a1) (2026-09-23)
 
