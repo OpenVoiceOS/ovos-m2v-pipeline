@@ -48,7 +48,7 @@ class TestTypedSlotMapFill(unittest.TestCase):
         data = {"utterances": [utterance], "lang": "en-US"}
         if typed_slots is not None:
             data["typed_slots"] = typed_slots
-        with patch("ovos_m2v_pipeline.SessionManager.get", return_value=sess):
+        with patch("ovos_m2v_pipeline.matching.SessionManager.get", return_value=sess):
             return p.match_high([utterance], "en-US",
                                 Message("recognizer_loop:utterance", data))
 

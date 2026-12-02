@@ -49,7 +49,7 @@ def _make_pipeline(cache_dir=None, extra_config=None):
     fake_m2v = MagicMock()
     fake_m2v.StaticModel.from_pretrained.return_value = mock_embed_model
 
-    with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
          patch("ovos_m2v_pipeline.Configuration", return_value={}), \
          patch.dict(sys.modules, {"model2vec": fake_m2v}):
         from ovos_m2v_pipeline import Model2VecIntentPipeline

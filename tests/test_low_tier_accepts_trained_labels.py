@@ -41,7 +41,7 @@ class TestLowTierAcceptsTrainedLabels(unittest.TestCase):
         head.predict_proba.return_value = np.array([[confidence]])
         fake_m2v = MagicMock()
         fake_m2v.StaticModel.from_pretrained.return_value = embedding
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as smp, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as smp, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}), \
              patch.dict(sys.modules, {"model2vec": fake_m2v}):
             smp.from_pretrained.return_value = head
@@ -123,7 +123,7 @@ class TestLowPrototypeModelIsDiscarded(unittest.TestCase):
         head.model = MagicMock(name="embedding")
         head.classes_ = np.array([])
         fake_m2v = MagicMock()
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as smp, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as smp, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}), \
              patch.dict(sys.modules, {"model2vec": fake_m2v}), \
              patch("ovos_m2v_pipeline.LOG") as log:

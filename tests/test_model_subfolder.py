@@ -41,7 +41,7 @@ INT8_FILES = {"int8/config.json", "int8/model.safetensors",
 
 def _make_pipeline(config):
     from ovos_m2v_pipeline import Model2VecIntentPipeline
-    with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
          patch("ovos_m2v_pipeline.Configuration", return_value={}):
         return Model2VecIntentPipeline(bus=FakeBus(), config=config)
 
@@ -75,7 +75,7 @@ class _AllCallPaths:
                    side_effect=[requests.exceptions.ConnectionError("no net"),
                                 SNAPSHOT]) as dl, \
              patch("huggingface_hub.constants.HF_HUB_OFFLINE", False), \
-             patch("ovos_m2v_pipeline.LOG"):
+             patch("ovos_m2v_pipeline.model.LOG"):
             result = pipeline._resolve_model_revision(REPO)
         return dl.call_args_list, result
 
@@ -84,7 +84,7 @@ class _AllCallPaths:
         with patch("huggingface_hub.snapshot_download",
                    return_value=SNAPSHOT) as dl, \
              patch("huggingface_hub.constants.HF_HUB_OFFLINE", True), \
-             patch("ovos_m2v_pipeline.LOG"):
+             patch("ovos_m2v_pipeline.model.LOG"):
             result = pipeline._resolve_model_revision(REPO)
         return dl.call_args_list, result
 
@@ -266,7 +266,7 @@ class TestModelLoadsFromSubfolder(unittest.TestCase):
              patch("huggingface_hub.snapshot_download",
                    return_value=SNAPSHOT), \
              patch("huggingface_hub.constants.HF_HUB_OFFLINE", False), \
-             patch("ovos_m2v_pipeline.StaticModelPipeline") as smp:
+             patch("ovos_m2v_pipeline.model.StaticModelPipeline") as smp:
             smp.from_pretrained.side_effect = loader
             pipeline._load_model_now()
         return pipeline
