@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Dict, Tuple
 from ovos_bus_client.message import Message
 from ovos_bus_client.session import SessionManager
+from ovos_spec_tools import split_unspaced
 from ovos_spec_tools.language import standardize_lang
 from itertools import islice
 from ovos_spec_tools.expansion import iter_expand, strip_type_prefixes
@@ -25,6 +26,10 @@ class _RegistrationRejected(Exception):
     """A template registration was rejected (and already logged)."""
 
 
+def _padded(phrases: List[str]) -> Tuple[str, ...]:
+    return tuple(f" {split_unspaced(p)} " for p in phrases)
+
+
 @dataclass
 class LabelRecord:
     """What the pipeline keeps for one registered label."""
@@ -45,6 +50,23 @@ class LabelRecord:
     slot_positions: Dict[str, float] = field(default_factory=dict)
     #: slot -> the literal words a template puts right before it
     slot_anchors: Dict[str, set] = field(default_factory=dict)
+    #: ``blacklist`` / ``required`` phrases as the occurrence test reads them:
+    #: unspaced scripts split into characters, padded with one space each side
+    blacklist_padded: Dict[Optional[str], Tuple[str, ...]] = field(default_factory=dict)
+    required_padded: Dict[Optional[str], Tuple[str, ...]] = field(default_factory=dict)
+
+    def set_blacklist(self, lang: Optional[str], phrases: List[str]) -> None:
+        self.blacklist[lang] = phrases
+        self.blacklist_padded[lang] = _padded(phrases)
+
+    def set_required(self, lang: Optional[str], phrases: List[str]) -> None:
+        self.required[lang] = phrases
+        self.required_padded[lang] = _padded(phrases)
+
+    def drop_lang(self, lang: str) -> None:
+        for by_lang in (self.blacklist, self.required,
+                        self.blacklist_padded, self.required_padded):
+            by_lang.pop(lang, None)
 
 
 class RegistrationMixin:
@@ -173,19 +195,19 @@ class RegistrationMixin:
         if lang:
             for label, record in list(self._labels.items()):
                 if match(label):
-                    record.blacklist.pop(lang, None)
-                    record.required.pop(lang, None)
+                    record.drop_lang(lang)
             gone = lambda label: match(label) and not self._label_langs(label)
         else:
             gone = match
-        for label in [l for l in self.intents if gone(l)]:
+        for label in [l for l in list(self.intents) if gone(l)]:
             self.intents.discard(label)
-        for label in [l for l in self._labels if gone(l)]:
-            del self._labels[label]
+        for label in [l for l in list(self._labels) if gone(l)]:
+            self._labels.pop(label, None)
         for session_id, disabled in list(self._disabled.items()):
-            disabled.difference_update([l for l in disabled if gone(l)])
+            disabled.difference_update([l for l in list(disabled) if gone(l)])
             if not disabled:
-                del self._disabled[session_id]
+                self._disabled.pop(session_id, None)
+        self._exclusion_plans = {}
 
     @property
     def excluded_keywords(self) -> Dict[str, Dict[Optional[str], List[str]]]:
