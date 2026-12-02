@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.38.1a4](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.1a4) (2026-12-02)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a3...0.38.1a4)
+
+**Merged pull requests:**
+
+- refactor: one LabelRecord per label and one \_forget for every removal path [\#367](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/367) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.38.1a3](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.1a3) (2026-12-02)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a2...0.38.1a3)
@@ -371,10 +379,6 @@
 ## [0.28.1a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.28.1a1) (2026-09-24)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.28.0a1...0.28.1a1)
-
-**Merged pull requests:**
-
-- fix: key an entity on its language [\#265](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/265) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [0.28.0a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.28.0a1) (2026-09-23)
 
