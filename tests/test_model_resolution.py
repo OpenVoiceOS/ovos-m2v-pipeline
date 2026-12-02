@@ -27,7 +27,7 @@ ROOT_MODEL_FILES = ["0_StaticEmbedding/model.safetensors",
 
 def _make_pipeline(config):
     from ovos_m2v_pipeline import Model2VecIntentPipeline
-    with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
          patch("ovos_m2v_pipeline.Configuration", return_value={}):
         return Model2VecIntentPipeline(bus=FakeBus(), config=config)
 
@@ -80,7 +80,7 @@ class TestResolveModelRevision(unittest.TestCase):
                    side_effect=[requests.exceptions.ConnectionError("no net"),
                                 "/cache/fake-repo/snapshots/stale"]) as mock_dl, \
              patch("huggingface_hub.constants.HF_HUB_OFFLINE", False), \
-             patch("ovos_m2v_pipeline.LOG") as mock_log:
+             patch("ovos_m2v_pipeline.model.LOG") as mock_log:
             result = pipeline._resolve_model_revision("OpenVoiceOS/fake-repo")
 
         self.assertEqual(mock_dl.call_count, 2)
@@ -103,7 +103,7 @@ class TestResolveModelRevision(unittest.TestCase):
                    side_effect=[http_error,
                                 "/cache/fake-repo/snapshots/stale"]) as mock_dl, \
              patch("huggingface_hub.constants.HF_HUB_OFFLINE", False), \
-             patch("ovos_m2v_pipeline.LOG"):
+             patch("ovos_m2v_pipeline.model.LOG"):
             result = pipeline._resolve_model_revision("OpenVoiceOS/fake-repo")
         self.assertEqual(mock_dl.call_count, 2)
         self.assertEqual(result, "/cache/fake-repo/snapshots/stale")
@@ -113,7 +113,7 @@ class TestResolveModelRevision(unittest.TestCase):
         with patch("huggingface_hub.snapshot_download",
                    return_value="/cache/fake-repo/snapshots/offline") as mock_dl, \
              patch("huggingface_hub.constants.HF_HUB_OFFLINE", True), \
-             patch("ovos_m2v_pipeline.LOG") as mock_log:
+             patch("ovos_m2v_pipeline.model.LOG") as mock_log:
             result = pipeline._resolve_model_revision("OpenVoiceOS/fake-repo")
 
         mock_dl.assert_called_once()
@@ -170,7 +170,7 @@ class TestCachedSnapshotIfCurrent(unittest.TestCase):
         with patch("huggingface_hub.snapshot_download",
                    return_value="/cache/fake-repo/snapshots/abc123") as mock_dl, \
              patch("huggingface_hub.HfApi") as mock_api, \
-             patch("ovos_m2v_pipeline.LOG") as mock_log:
+             patch("ovos_m2v_pipeline.model.LOG") as mock_log:
             mock_api.return_value.model_info.side_effect = requests.exceptions.ConnectTimeout(
                 "connect timed out")
             result = pipeline._cached_snapshot_if_current("OpenVoiceOS/fake-repo")

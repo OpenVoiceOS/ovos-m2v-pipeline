@@ -15,7 +15,7 @@ MULTI = "OpenVoiceOS/ovos-m2v-intents-multilingual"
 
 def _subfolder(config, lang="en-US"):
     from ovos_m2v_pipeline import Model2VecIntentPipeline
-    with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
          patch("ovos_m2v_pipeline._load_labels_manifest", return_value={}) as manifest, \
          patch("ovos_m2v_pipeline.Configuration", return_value={"lang": lang}):
         pipe = Model2VecIntentPipeline(bus=FakeBus(), config=config)
@@ -69,7 +69,7 @@ class TestInt8Default(unittest.TestCase):
 
     def test_models_entry_loads_its_repo(self):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
-        with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
              patch("ovos_m2v_pipeline._load_labels_manifest", return_value={}), \
              patch("ovos_m2v_pipeline.Configuration", return_value={"lang": "pt-PT"}):
             pipe = Model2VecIntentPipeline(bus=FakeBus(), config={"models": {"pt": {"model": EN, "subfolder": "x"}}})
@@ -80,7 +80,7 @@ class TestInt8Default(unittest.TestCase):
         from ovos_m2v_pipeline import Model2VecPrototypePipeline
         intents = {"intents": {"ovos-m2v-pipeline": {"models": {"pt": {"model": MULTI, "subfolder": "pt"}}}},
                    "lang": "pt-PT"}
-        with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
              patch("ovos_m2v_pipeline._load_labels_manifest", return_value={}), \
              patch("ovos_m2v_pipeline.Configuration", return_value=intents):
             pipe = Model2VecPrototypePipeline(bus=FakeBus(), config={})
@@ -118,7 +118,7 @@ class TestCacheWithoutInt8(unittest.TestCase):
 
     def _pipe(self, config):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
-        with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
              patch("ovos_m2v_pipeline.Configuration", return_value={"lang": "pt-PT"}):
             return Model2VecIntentPipeline(bus=FakeBus(), config=config)
 

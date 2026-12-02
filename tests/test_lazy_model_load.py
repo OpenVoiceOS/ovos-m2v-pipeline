@@ -24,7 +24,7 @@ def _fake_m2v_module(embed_model):
 class TestConstructorIsCheap(unittest.TestCase):
     def test_classifier_mode_constructor_does_not_load_model(self):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}):
             pipeline = Model2VecIntentPipeline(
                 bus=FakeBus(), config={"model": "fake-model"})
@@ -35,7 +35,7 @@ class TestConstructorIsCheap(unittest.TestCase):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
         embed_model = MagicMock()
         fake_m2v = _fake_m2v_module(embed_model)
-        with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
              patch("ovos_m2v_pipeline.Configuration", return_value={}), \
              patch.dict(sys.modules, {"model2vec": fake_m2v}):
             pipeline = Model2VecIntentPipeline(
@@ -47,7 +47,7 @@ class TestConstructorIsCheap(unittest.TestCase):
     def test_preload_model_loads_at_construction(self):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
         mock_model = MagicMock()
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}), \
              patch.object(Model2VecIntentPipeline, "_resolve_model_revision",
                           lambda self, p: p):
@@ -71,7 +71,7 @@ class TestBufferedRegistrations(unittest.TestCase):
             lambda self, p: p)
         revision_patcher.start()
         self.addCleanup(revision_patcher.stop)
-        with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
              patch("ovos_m2v_pipeline.Configuration", return_value={}):
             pipeline = Model2VecIntentPipeline(
                 bus=FakeBus(),
@@ -139,7 +139,7 @@ class TestConcurrentFirstLoad(unittest.TestCase):
             time.sleep(0.05)
             return mock_model
 
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}), \
              patch.object(Model2VecIntentPipeline, "_resolve_model_revision",
                           lambda self, p: p):
@@ -213,7 +213,7 @@ class TestSuccessPathClearsThreadAndModelAtomically(unittest.TestCase):
             def __exit__(self, *a):
                 self.release()
 
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}), \
              patch.object(Model2VecIntentPipeline, "_resolve_model_revision",
                           lambda self, p: p):
@@ -265,9 +265,9 @@ class TestLoadRetryBackoff(unittest.TestCase):
         def fake_monotonic():
             return clock[0]
 
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}), \
-             patch("ovos_m2v_pipeline.time.monotonic", side_effect=fake_monotonic), \
+             patch("ovos_m2v_pipeline.model.time.monotonic", side_effect=fake_monotonic), \
              patch.object(Model2VecIntentPipeline, "_resolve_model_revision",
                           lambda self, p: p):
             MockSMP.from_pretrained = from_pretrained
@@ -321,10 +321,10 @@ class TestRevisionResolutionFailure(unittest.TestCase):
         resolve = MagicMock(
             side_effect=[RuntimeError("bad revision"), "fake-model"])
 
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}), \
              patch.object(Model2VecIntentPipeline, "_resolve_model_revision", resolve), \
-             patch("ovos_m2v_pipeline.LOG") as mock_log:
+             patch("ovos_m2v_pipeline.model.LOG") as mock_log:
             MockSMP.from_pretrained.return_value = mock_model
             pipeline = Model2VecIntentPipeline(
                 bus=FakeBus(),

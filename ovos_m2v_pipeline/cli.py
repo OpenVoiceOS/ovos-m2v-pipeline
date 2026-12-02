@@ -58,10 +58,8 @@ def _build_from_skill_dir(
     import model2vec
     from model2vec import StaticModel
 
-    from ovos_m2v_pipeline import (
-        PrototypeIntentStore, _parse_intent_file, _raw_intent_lines,
-        MAX_ENTITY_EXPANSIONS,
-    )
+    from ovos_m2v_pipeline import PrototypeIntentStore, MAX_ENTITY_EXPANSIONS
+    from ovos_m2v_pipeline.intent_files import _parse_intent_file, _raw_intent_lines
     from ovos_m2v_pipeline.slots import drop_free_slots
     from ovos_m2v_pipeline.cache import compute_cache_key
     from ovos_m2v_pipeline.strategies import PrototypeStrategy

@@ -229,7 +229,7 @@ class TestClassifierModeLabelHead(unittest.TestCase):
         mock_model.classes_ = np.array(["trained:ocp_intent", "trained:other"])
         mock_model.predict_proba.return_value = np.array([[0.9, 0.1]])
 
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}):
             MockSMP.from_pretrained.return_value = mock_model
             from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -271,7 +271,7 @@ class TestManifestNeverBlocksNetwork(unittest.TestCase):
 
     def test_manifest_lookup_alone_is_fast_and_empty(self):
         import time
-        from ovos_m2v_pipeline import _load_labels_manifest
+        from ovos_m2v_pipeline.model import _load_labels_manifest
         os.environ["HF_HUB_OFFLINE"] = "1"
         try:
             start = time.monotonic()

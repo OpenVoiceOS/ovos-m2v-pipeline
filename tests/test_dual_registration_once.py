@@ -126,7 +126,7 @@ class TestCopyOfARegistrationBeingApplied(unittest.TestCase):
             return real_add(*a, **kw)
 
         # a copy that only finished by timing out would not join in time
-        with patch("ovos_m2v_pipeline._REGISTRATION_WAIT_S", 60.0), \
+        with patch("ovos_m2v_pipeline.registration._REGISTRATION_WAIT_S", 60.0), \
                 patch.object(p._applied_lock, "wait_for", side_effect=wait_for), \
                 patch.object(p, "_add_prototypes", side_effect=add_prototypes):
             a = threading.Thread(target=p._handle_register_padatious, args=(legacy(),))

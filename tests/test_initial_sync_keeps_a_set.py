@@ -21,7 +21,7 @@ def _classifier_with_seeded_manifest(adapt, padatious):
     mock_model = MagicMock()
     mock_model.classes_ = np.array([])
     mock_model.predict_proba.return_value = np.array([[]])
-    with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
          patch("ovos_m2v_pipeline.Configuration", return_value={}), \
          patch("ovos_m2v_pipeline.Model2VecIntentPipeline._get_adapt_intents",
                return_value=list(adapt)), \

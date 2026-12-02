@@ -25,7 +25,7 @@ def _make_pipeline(config=None, intents=None, renormalize=True):
     mock_model.classes_ = np.array([])
     mock_model.predict_proba.return_value = np.array([[]])
 
-    with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
          patch("ovos_m2v_pipeline.Configuration", return_value={}):
         MockSMP.from_pretrained.return_value = mock_model
         from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -51,7 +51,7 @@ def _make_prototype_pipeline(config=None, intents=None, proto_store=None):
     fake_m2v = MagicMock()
     fake_m2v.StaticModel.from_pretrained.return_value = mock_embed_model
 
-    with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
          patch("ovos_m2v_pipeline.Configuration", return_value={}), \
          patch.dict(sys.modules, {"model2vec": fake_m2v}):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -163,7 +163,7 @@ class TestInit(unittest.TestCase):
         self.assertIn("skill:bad.intent", p.ignore_labels)
 
     def test_missing_model_raises(self):
-        with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
              patch("ovos_m2v_pipeline.Configuration", return_value={}):
             from ovos_m2v_pipeline import Model2VecIntentPipeline
             from ovos_utils.fakebus import FakeBus
@@ -250,7 +250,7 @@ class TestHandleSyncIntents(unittest.TestCase):
         p = _make_pipeline()
         p._get_adapt_intents = MagicMock(return_value=["skill:adapt_intent"])
         p._get_padatious_intents = MagicMock(return_value=["skill:pad_intent"])
-        with patch("ovos_m2v_pipeline.time") as mock_time:
+        with patch("ovos_m2v_pipeline.registration.time") as mock_time:
             mock_time.sleep = MagicMock()
             p.handle_sync_intents(Message("test"))
         self.assertIn("skill:adapt_intent", p.intents)
@@ -260,7 +260,7 @@ class TestHandleSyncIntents(unittest.TestCase):
     def test_handles_runtime_error_gracefully(self):
         p = _make_pipeline()
         p._get_adapt_intents = MagicMock(side_effect=RuntimeError("bus timeout"))
-        with patch("ovos_m2v_pipeline.time") as mock_time:
+        with patch("ovos_m2v_pipeline.registration.time") as mock_time:
             mock_time.sleep = MagicMock()
             p.handle_sync_intents(Message("test"))  # must not raise
         self.assertFalse(p._syncing)
@@ -662,28 +662,28 @@ class TestParseIntentFile(unittest.TestCase):
         return path
 
     def test_returns_non_blank_lines(self):
-        from ovos_m2v_pipeline import _parse_intent_file
+        from ovos_m2v_pipeline.intent_files import _parse_intent_file
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write(tmp, "turn on the lights\nplay music\n")
             result = _parse_intent_file(path)
         self.assertEqual(result, ["turn on the lights", "play music"])
 
     def test_skips_blank_lines(self):
-        from ovos_m2v_pipeline import _parse_intent_file
+        from ovos_m2v_pipeline.intent_files import _parse_intent_file
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write(tmp, "hello\n\n   \nworld\n")
             result = _parse_intent_file(path)
         self.assertEqual(result, ["hello", "world"])
 
     def test_skips_comment_lines(self):
-        from ovos_m2v_pipeline import _parse_intent_file
+        from ovos_m2v_pipeline.intent_files import _parse_intent_file
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write(tmp, "# this is a comment\nhello\n")
             result = _parse_intent_file(path)
         self.assertEqual(result, ["hello"])
 
     def test_expands_alternatives(self):
-        from ovos_m2v_pipeline import _parse_intent_file
+        from ovos_m2v_pipeline.intent_files import _parse_intent_file
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write(tmp, "(turn on|switch on) the lights\n")
             result = _parse_intent_file(path)
@@ -691,7 +691,7 @@ class TestParseIntentFile(unittest.TestCase):
         self.assertIn("switch on the lights", result)
 
     def test_expands_optional_words(self):
-        from ovos_m2v_pipeline import _parse_intent_file
+        from ovos_m2v_pipeline.intent_files import _parse_intent_file
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write(tmp, "[please] play music\n")
             result = _parse_intent_file(path)
@@ -699,7 +699,7 @@ class TestParseIntentFile(unittest.TestCase):
         self.assertIn("play music", result)
 
     def test_missing_file_returns_empty(self):
-        from ovos_m2v_pipeline import _parse_intent_file
+        from ovos_m2v_pipeline.intent_files import _parse_intent_file
         result = _parse_intent_file("/nonexistent/path.intent")
         self.assertEqual(result, [])
 
@@ -714,7 +714,7 @@ class TestPrototypeBusHandlers(unittest.TestCase):
 
     def test_handle_register_padatious_adds_prototypes(self):
         p = self._pipeline()
-        with patch("ovos_m2v_pipeline._parse_intent_file", return_value=["hello", "hi"]):
+        with patch("ovos_m2v_pipeline.registration._parse_intent_file", return_value=["hello", "hi"]):
             p.model.encode.side_effect = lambda sents, **kw: np.eye(len(sents), 4, dtype=np.float32)
             p._handle_register_padatious(Message("padatious:register_intent", data={
                 "name": "skill_a:greet.intent",
@@ -725,13 +725,13 @@ class TestPrototypeBusHandlers(unittest.TestCase):
 
     def test_handle_register_padatious_updates_existing_label(self):
         p = self._pipeline()
-        with patch("ovos_m2v_pipeline._parse_intent_file", return_value=["v1"]):
+        with patch("ovos_m2v_pipeline.registration._parse_intent_file", return_value=["v1"]):
             p.model.encode.side_effect = lambda sents, **kw: np.eye(len(sents), 4, dtype=np.float32)
             p._handle_register_padatious(Message("padatious:register_intent", data={
                 "name": "skill_a:greet.intent",
                 "file_name": "/fake/greet.intent",
             }, context={"skill_id": "skill_a"}))
-        with patch("ovos_m2v_pipeline._parse_intent_file", return_value=["v2"]):
+        with patch("ovos_m2v_pipeline.registration._parse_intent_file", return_value=["v2"]):
             p.model.encode.side_effect = lambda sents, **kw: np.eye(len(sents), 4, dtype=np.float32)
             p._handle_register_padatious(Message("padatious:register_intent", data={
                 "name": "skill_a:greet.intent",
@@ -763,7 +763,7 @@ class TestPrototypeBusHandlers(unittest.TestCase):
 
     def test_handle_register_padatious_skips_missing_file(self):
         p = self._pipeline()
-        with patch("ovos_m2v_pipeline._parse_intent_file", return_value=[]):
+        with patch("ovos_m2v_pipeline.registration._parse_intent_file", return_value=[]):
             p._handle_register_padatious(Message("padatious:register_intent", data={
                 "name": "skill_a:greet.intent",
                 "file_name": "",
@@ -774,7 +774,7 @@ class TestPrototypeBusHandlers(unittest.TestCase):
     def test_handle_register_padatious_skips_ignored_label(self):
         p = self._pipeline()
         p.ignore_labels = ["skill_a:greet.intent"]
-        with patch("ovos_m2v_pipeline._parse_intent_file", return_value=["hello"]):
+        with patch("ovos_m2v_pipeline.registration._parse_intent_file", return_value=["hello"]):
             p._handle_register_padatious(Message("padatious:register_intent", data={
                 "name": "skill_a:greet.intent",
                 "file_name": "/fake/greet.intent",
@@ -795,7 +795,7 @@ class TestPrototypeBusHandlers(unittest.TestCase):
 
     def test_handle_detach_intent_removes_prototypes_and_intents(self):
         p = self._pipeline()
-        with patch("ovos_m2v_pipeline._parse_intent_file", return_value=["hello"]):
+        with patch("ovos_m2v_pipeline.registration._parse_intent_file", return_value=["hello"]):
             p.model.encode.side_effect = lambda sents, **kw: np.eye(len(sents), 4, dtype=np.float32)
             p._handle_register_padatious(Message("padatious:register_intent", data={
                 "name": "skill_a:greet.intent",
@@ -808,7 +808,7 @@ class TestPrototypeBusHandlers(unittest.TestCase):
     def test_handle_detach_skill_uses_context_skill_id(self):
         p = self._pipeline()
         p.model.encode.side_effect = lambda sents, **kw: np.eye(len(sents), 4, dtype=np.float32)
-        with patch("ovos_m2v_pipeline._parse_intent_file", return_value=["hello"]):
+        with patch("ovos_m2v_pipeline.registration._parse_intent_file", return_value=["hello"]):
             p._handle_register_padatious(Message("padatious:register_intent",
                                                  data={"name": "skill_a:intent", "file_name": "/fake/x.intent"}))
         msg = Message("detach_skill", data={}, context={"skill_id": "skill_a"})
@@ -819,11 +819,11 @@ class TestPrototypeBusHandlers(unittest.TestCase):
         p = self._pipeline()
         p.model.encode.side_effect = lambda sents, **kw: np.eye(len(sents), 4, dtype=np.float32)
         for name in ("skill_a:intent_x", "skill_a:intent_y"):
-            with patch("ovos_m2v_pipeline._parse_intent_file", return_value=["example"]):
+            with patch("ovos_m2v_pipeline.registration._parse_intent_file", return_value=["example"]):
                 p._handle_register_padatious(Message("padatious:register_intent",
                                                      data={"name": name, "file_name": "/fake/x.intent"},
                                                      context={"skill_id": "skill_a"}))
-        with patch("ovos_m2v_pipeline._parse_intent_file", return_value=["keep"]):
+        with patch("ovos_m2v_pipeline.registration._parse_intent_file", return_value=["keep"]):
             p._handle_register_padatious(Message("padatious:register_intent",
                                                  data={"name": "skill_b:intent", "file_name": "/fake/b.intent"},
                                                  context={"skill_id": "skill_b"}))
@@ -862,7 +862,7 @@ class TestInitialIntentSync(unittest.TestCase):
         mock_model.classes_ = np.array([])
         mock_model.predict_proba.return_value = np.array([[]])
 
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}):
             MockSMP.from_pretrained.return_value = mock_model
             from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -878,7 +878,7 @@ class TestInitialIntentSync(unittest.TestCase):
         mock_model = MagicMock()
         mock_model.classes_ = np.array([])
         mock_model.predict_proba.return_value = np.array([[]])
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}):
             MockSMP.from_pretrained.return_value = mock_model
             from ovos_m2v_pipeline import Model2VecIntentPipeline

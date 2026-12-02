@@ -32,7 +32,7 @@ def _make_prototype_pipeline(config=None):
     fake_m2v = MagicMock()
     fake_m2v.StaticModel.from_pretrained.return_value = mock_embed_model
 
-    with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
          patch("ovos_m2v_pipeline.Configuration", return_value={}), \
          patch.dict(sys.modules, {"model2vec": fake_m2v}):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -51,7 +51,7 @@ def _make_classifier_pipeline(config=None):
     mock_model.classes_ = np.array([])
     mock_model.predict_proba.return_value = np.array([[]])
 
-    with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
          patch("ovos_m2v_pipeline.Configuration", return_value={}):
         MockSMP.from_pretrained.return_value = mock_model
         from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -472,7 +472,7 @@ class TestIntent4ContextGating(unittest.TestCase):
         p.model.encode.return_value = np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32)
         sess = MagicMock()
         sess.intent_context = intent_context
-        with patch("ovos_m2v_pipeline.SessionManager.get", return_value=sess):
+        with patch("ovos_m2v_pipeline.matching.SessionManager.get", return_value=sess):
             return list(p._match("play music"))
 
     def test_gate_stored_on_register(self):
@@ -563,7 +563,7 @@ class TestContext1SlotFill(unittest.TestCase):
         sess.intent_context = intent_context
         sess.blacklisted_intents = []
         sess.blacklisted_skills = []
-        with patch("ovos_m2v_pipeline.SessionManager.get", return_value=sess):
+        with patch("ovos_m2v_pipeline.matching.SessionManager.get", return_value=sess):
             return p.match_high([utterance], "en-US", Message("recognizer_loop:utterance"))
 
     def test_declared_slot_names_stored_on_register(self):
@@ -1126,7 +1126,7 @@ class TestPadatiousContextGating(unittest.TestCase):
         p.model.encode.return_value = np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32)
         sess = MagicMock()
         sess.intent_context = intent_context
-        with patch("ovos_m2v_pipeline.SessionManager.get", return_value=sess):
+        with patch("ovos_m2v_pipeline.matching.SessionManager.get", return_value=sess):
             return list(p._match("play music"))
 
     def test_gate_stored_on_register(self):
