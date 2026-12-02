@@ -199,14 +199,14 @@ class RegistrationMixin:
             gone = lambda label: match(label) and not self._label_langs(label)
         else:
             gone = match
-        for label in [l for l in self.intents if gone(l)]:
+        for label in [l for l in list(self.intents) if gone(l)]:
             self.intents.discard(label)
-        for label in [l for l in self._labels if gone(l)]:
-            del self._labels[label]
+        for label in [l for l in list(self._labels) if gone(l)]:
+            self._labels.pop(label, None)
         for session_id, disabled in list(self._disabled.items()):
-            disabled.difference_update([l for l in disabled if gone(l)])
+            disabled.difference_update([l for l in list(disabled) if gone(l)])
             if not disabled:
-                del self._disabled[session_id]
+                self._disabled.pop(session_id, None)
         self._exclusion_plans = {}
 
     @property

@@ -7,6 +7,7 @@ value worked out by hand from OVOS-INTENT-2 §4.3 and §4.5.
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 from ovos_bus_client.message import Message
 from ovos_spec_tools import SpecMessage
 
@@ -117,3 +118,20 @@ def test_store_winner_cache_follows_adds_and_removes():
     assert after_add["s:x"] > 0.99
     store.remove("s:x", lang="pt-BR")
     assert store.scores(query, lang="pt-BR") == _store_with([first]).scores(query, lang="pt-BR")
+
+
+def test_rejected_phrases_leave_the_record_and_the_cache_unchanged():
+    p = _fresh([("en-US", ["reset level"], ["level"])])
+    before = _sets(p)
+    for bad in ({"blacklist": ["banana"], "required_keywords": 5},
+                {"blacklist": 5, "required_keywords": ["banana"]}):
+        message = Message(
+            SpecMessage.INTENT_REGISTER_TEMPLATE.value,
+            data={"skill_id": SKILL, "intent_name": "set_level", "lang": "en-US",
+                  "samples": ["set the level"], **bad},
+            context={"skill_id": SKILL})
+        with pytest.raises(TypeError):
+            p._handle_intent4_register_template(message)
+        assert p._labels[LABEL].blacklist == {"en-US": ["reset level"]}
+        assert p._labels[LABEL].required == {"en-US": ["level"]}
+        assert _sets(p) == before
