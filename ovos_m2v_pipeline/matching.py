@@ -387,21 +387,3 @@ class MatchingMixin:
         if low_prototype is not None:
             return low_prototype.match_low(utterances, lang, message)
         return self._match_tier(utterances, lang, message, "conf_low")
-        low_prototype = getattr(self, "_low_prototype", None)
-        if low_prototype is not None:
-            return low_prototype.match_low(utterances, lang, message)
-        min_conf = self._min_conf("conf_low")
-        LOG.debug(f"Matching intents via Model2Vec (min_conf: {min_conf}) - {utterances[0]}")
-        for skill_id, label, prob, slots in self._match(utterances[0], message, lang):
-            if prob < min_conf:
-                LOG.debug(f"discarding match: {label} - confidence < {min_conf}")
-                return None
-            match = IntentHandlerMatch(
-                match_type=label,
-                match_data={"utterance": utterances[0], "confidence": prob, **slots},
-                skill_id=skill_id or "ovos-m2v-pipeline",
-                utterance=utterances[0]
-            )
-            LOG.debug(f"Match candidate: {match}")
-            return match
-        return None
