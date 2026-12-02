@@ -67,7 +67,7 @@ class TestFactorySharedModel(unittest.TestCase):
         plugins = self._load_unloaded(intents, *pipe_ids)
         for plugin in plugins:
             self.assertTrue(plugin._ensure_model(background_ok=False))
-            if getattr(plugin, "_low_prototype", None) is not None:
+            if plugin._low_prototype is not None:
                 # the classifier's own ``-low`` tier is a prototype stage
                 self.assertTrue(plugin._low_prototype._ensure_model(background_ok=False))
         return plugins

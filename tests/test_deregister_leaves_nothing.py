@@ -18,10 +18,6 @@ LANG = "en-US"
 SKIPPED_ATTRS = {"bus", "config", "model", "_low_prototype", "label_map",
                  "valid_labels", "ignore_labels"}
 
-LEGACY_DETACH_BLACKLIST_REASON = (
-    "#135: the legacy detach leaves the blacklist and required entries behind")
-
-
 def _holds(value, label, skill_id=None) -> bool:
     """Whether *label* (or *skill_id* as an exact dict key) occurs in *value*."""
     if isinstance(value, str):
@@ -109,13 +105,11 @@ def _legacy_detach_skill(p):
 LABEL_PATHS = [
     pytest.param(_intent4_deregister_lang, id="intent4-lang-scoped"),
     pytest.param(_intent4_deregister_all_langs, id="intent4-all-langs"),
-    pytest.param(_legacy_detach_intent, id="legacy-detach-intent",
-                 marks=pytest.mark.xfail(strict=True, reason=LEGACY_DETACH_BLACKLIST_REASON)),
+    pytest.param(_legacy_detach_intent, id="legacy-detach-intent"),
 ]
 SKILL_PATHS = [
     pytest.param(_intent4_deregister_skill, id="intent4-deregister-skill"),
-    pytest.param(_legacy_detach_skill, id="legacy-detach-skill",
-                 marks=pytest.mark.xfail(strict=True, reason=LEGACY_DETACH_BLACKLIST_REASON)),
+    pytest.param(_legacy_detach_skill, id="legacy-detach-skill"),
 ]
 
 
@@ -133,7 +127,6 @@ def test_skill_removal_leaves_no_entry(pipeline, remove):
     assert holders(pipeline, OTHER_LABEL), "the other skill's label must stay"
 
 
-@pytest.mark.xfail(strict=True, reason=LEGACY_DETACH_BLACKLIST_REASON)
 def test_legacy_detach_intent_cleans_blacklist_and_required(pipeline):
     """#135: the legacy detach must clean the blacklist and required entries."""
     _legacy_detach_intent(pipeline)

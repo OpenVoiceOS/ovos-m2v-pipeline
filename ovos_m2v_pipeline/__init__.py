@@ -31,7 +31,7 @@ from ovos_m2v_pipeline.model import (  # noqa: F401
     shared_model_stats,
 )
 from ovos_m2v_pipeline.store import PrototypeIntentStore
-from ovos_m2v_pipeline.registration import RegistrationMixin
+from ovos_m2v_pipeline.registration import LabelRecord, RegistrationMixin
 from ovos_m2v_pipeline.intent4 import Intent4Mixin
 from ovos_m2v_pipeline.matching import DEFAULT_CONF, MatchingMixin  # noqa: F401
 
@@ -183,40 +183,9 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
         #: disable arrived under: the definition stays registered, the label
         #: is only excluded from match candidacy for that session.
         self._disabled: Dict[str, Set[str]] = {}
-        #: OVOS-CONTEXT-1 §6/§6.1 gating declarations per registered label,
-        #: keyed by label -> (requires_context, excludes_context). Each list
-        #: holds bare-string keys or ``{"key", "scope"}`` mappings and is
-        #: evaluated at match time via ``gate_satisfied``.
-        self._context_gates: Dict[str, Tuple[list, list]] = {}
-        #: Suppression phrases (OVOS-INTENT-2 §4.3, delivered as the
-        #: OVOS-INTENT-4 §6.1 ``blacklist``), keyed by intent label, then by
-        #: the registration's language (``None`` when it named none). Each
-        #: phrase is stored in ``_word_sequence`` form. A registration with no
-        #: phrases still records its language, so an utterance in that
-        #: language never borrows a sibling dialect's phrases.
-        self.excluded_keywords: Dict[str, Dict[Optional[str], List[str]]] = {}
-        #: Required keywords (OVOS-INTENT-2 §4.5, delivered as the
-        #: OVOS-INTENT-4 §6.1 ``required_keywords``), stored exactly as
-        #: ``excluded_keywords``. An intent whose keyword set for the
-        #: utterance language is not empty matches only when one occurs.
-        self.required_keywords: Dict[str, Dict[Optional[str], List[str]]] = {}
-        #: Declared slot names per registered label (OVOS-CONTEXT-1 §7),
-        #: parsed from the label's original template samples before entity
-        #: expansion rewrites ``{slot}`` placeholders into concrete values.
-        #: Used to fill declared slots from live intent context independently
-        #: of ``requires_context`` (which gates the match, not the fill).
-        self._intent_slots: Dict[str, List[str]] = {}
-        #: OVOS-INTENT-1 §5.6 declared slot types per label, ``{slot: type}``,
-        #: read from the ``{type:name}`` prefixes of the original samples and
-        #: from a ``slot_types`` payload (ovos-workshop strips the prefix
-        #: and sends the declaration beside the bare samples).
-        self._intent_slot_types: Dict[str, Dict[str, str]] = {}
-        #: Relative position (0..1) of each declared slot in its templates,
-        #: averaged over the samples that name it; picks the nearest map
-        #: entry when several entries share the slot's type.
-        self._intent_slot_positions: Dict[str, Dict[str, float]] = {}
-        # slot -> the literal words a template puts right before it
-        self._intent_slot_anchors: Dict[str, Dict[str, set]] = {}
+        #: Per-label registration state (suppression and required phrases,
+        #: context gate, declared slots), keyed by label; see `LabelRecord`.
+        self._labels: Dict[str, LabelRecord] = {}
         #: skill_ids that already triggered the frozen-classifier INTENT-4
         #: warning (see ``_handle_intent4_register_template``), so the
         #: warning logs once per skill rather than once per template.
@@ -229,6 +198,9 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
         mode = self.config.get("mode", "classifier")
         self._mode = mode
         self._model_path = model_path
+        self._model_id = f"{model_path}/{self._subfolder}" if self._subfolder else model_path
+        #: the prototype stage behind `match_low` (see `low_tier`), classifier mode only
+        self._low_prototype: Optional["Model2VecPrototypePipeline"] = None
         #: guards `self.model` (assigned exactly once, by `_load_model_now`)
         #: and `self._pending_additions` (mutated from bus-handler threads
         #: before the model exists, and drained once it does).
@@ -251,7 +223,7 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
         # intent on the legacy topic and on OVOS-INTENT-4 with the same
         # samples) is recognised before it is expanded, keyed, read from the
         # prototype cache and compared. Removal paths drop the entries (see
-        # _forget_pending / _forget_pending_skill).
+        # `_forget`).
         self._applied_registrations: Dict[Tuple[str, Optional[str]], Tuple[Any, str]] = {}
         # guards the ledger; notified whenever an entry stops being "applying"
         self._applied_lock = threading.Condition()
@@ -277,7 +249,6 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
             #: hash to a cache key, so an unchanged registration across
             #: restarts loads its embeddings from disk instead of
             #: re-encoding. `prototype_cache: false` disables it outright.
-            self._model_id = f"{model_path}/{self._subfolder}" if self._subfolder else model_path
             import model2vec
             self._model2vec_version = getattr(model2vec, "__version__", "")
             self._prototype_cache_enabled: bool = bool(
@@ -354,8 +325,6 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
             )
         else:
             self.prototype_store = None
-            #: the prototype stage behind `match_low` (see `low_tier`)
-            self._low_prototype: Optional["Model2VecPrototypePipeline"] = None
             low_tier = self.config.get("low_tier", "prototype")
             if low_tier not in ("prototype", "classifier"):
                 raise ValueError(f"low_tier must be 'prototype' or "

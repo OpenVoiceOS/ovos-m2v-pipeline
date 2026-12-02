@@ -1228,7 +1228,7 @@ class TestPadatiousContextGating(unittest.TestCase):
         self.assertEqual(p._context_gates["music.skill:play_music"][0], ["mode"])
 
         # and a cold store keys it the same way
-        p._forget_pending("music.skill:play_music")
+        p._forget(lambda label: label == "music.skill:play_music")
         self._register(p, requires=["mode"])
         self.assertEqual(cache.load.call_count, 2)
         key_with_gate = cache.load.call_args[0][1]
