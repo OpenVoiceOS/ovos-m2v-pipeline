@@ -167,11 +167,12 @@ class Intent4Mixin:
         # and the OVOS-INTENT-2 §4.5 required keywords, kept the same way
         lang_key = standardize_lang(reg_lang) if reg_lang else None
         record = self._labels.setdefault(label, LabelRecord())
-        for store, field in ((record.blacklist, "blacklist"),
-                             (record.required, "required_keywords")):
+        for field, store in (("blacklist", record.set_blacklist),
+                             ("required_keywords", record.set_required)):
             phrases = [_word_sequence(p) for p in message.data.get(field) or []
                        if isinstance(p, str)]
-            store[lang_key] = [p for p in phrases if p]
+            store(lang_key, [p for p in phrases if p])
+        self._exclusion_plans = {}
 
         # Classifier mode is frozen: only gate the (already trained) label.
         if self.prototype_store is None:

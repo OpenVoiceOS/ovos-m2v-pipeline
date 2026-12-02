@@ -100,6 +100,8 @@ class PrototypeIntentStore:
         #: contains ``None``); rebuilt from ``self._label_set`` on every
         #: mutation so ``scores()`` only ever reads it.
         self._langs_by_label: Dict[str, set] = {}
+        #: ``(langs_by_label, {query lang: {label: closest registered lang}})``
+        self._winner_cache: tuple = (None, {})
         self._rebuild_langs_by_label()
 
     def _consolidate(self) -> None:
@@ -635,10 +637,18 @@ class PrototypeIntentStore:
         # rebuilt here), not one per stored row.
         allowed_lang_by_label: Dict[str, str] = {}
         if lang is not None and langs_by_label:
-            allowed_lang_by_label = {
-                label: closest_lang(lang, sorted(entry_langs))
-                for label, entry_langs in langs_by_label.items()
-            }
+            # `langs_by_label` is replaced on every change, so the cache
+            # belongs to one mapping and dies with it
+            cached_for, winners = self._winner_cache
+            if cached_for is not langs_by_label:
+                winners = {}
+                self._winner_cache = (langs_by_label, winners)
+            allowed_lang_by_label = winners.get(lang)
+            if allowed_lang_by_label is None:
+                allowed_lang_by_label = winners[lang] = {
+                    label: closest_lang(lang, sorted(entry_langs))
+                    for label, entry_langs in langs_by_label.items()
+                }
 
         out: Dict[str, float] = {}
 

@@ -186,6 +186,9 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
         #: Per-label registration state (suppression and required phrases,
         #: context gate, declared slots), keyed by label; see `LabelRecord`.
         self._labels: Dict[str, LabelRecord] = {}
+        #: query lang -> the phrases that apply to it, per label; replaced by
+        #: an empty dict on every write to `_labels` (see `_exclusion_plan`)
+        self._exclusion_plans: Dict[Optional[str], tuple] = {}
         #: skill_ids that already triggered the frozen-classifier INTENT-4
         #: warning (see ``_handle_intent4_register_template``), so the
         #: warning logs once per skill rather than once per template.

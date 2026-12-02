@@ -75,41 +75,58 @@ class MatchingMixin:
                         f"'{label}': {target!r}; using as-is")
         return label.split(":")[0], label
 
-    def _excluded_labels(self, utterance: str, lang: Optional[str] = None,
-                         required: bool = False) -> List[str]:
-        """Labels suppressed by a blacklist phrase occurring in *utterance*,
-        or with ``required``, labels none of whose required keywords occurs.
+    def _exclusion_plan(self, lang: Optional[str]) -> Tuple[list, list]:
+        """``(blacklist, required)`` items for *lang*: ``(label, padded
+        phrases)`` for each label with a phrase that applies.
 
-        OVOS-INTENT-2 §4.3: a phrase occurs when its words appear in the
-        utterance as a contiguous sequence of whole words, compared in
-        ``_word_sequence`` form with each character of an unspaced script
-        (Han, kana, Thai and the others ``split_unspaced`` names) as a word
-        of its own. OVOS-INTENT-2 §4.5: a required keyword occurs by the
-        same rule. A label's phrases come from the registration
-        language closest to *lang*, chosen as the prototype store chooses a
-        label's partition, plus any registration that named no language.
-        With no *lang*, the phrases of every language apply. A label with no
-        phrase for *lang* is never returned.
+        A label's phrases come from the registration language closest to
+        *lang*, chosen as the prototype store chooses a label's partition,
+        plus any registration that named no language. With no *lang*, the
+        phrases of every language apply. Cached per *lang* until a write to
+        `_labels` replaces the cache.
+        """
+        plans = self._exclusion_plans
+        plan = plans.get(lang)
+        if plan is None:
+            blacklist, required = [], []
+            # bus handlers register on other threads while this runs: read copies
+            for label, record in list(self._labels.items()):
+                for items, padded in ((blacklist, record.blacklist_padded),
+                                      (required, record.required_padded)):
+                    by_lang = dict(padded)
+                    phrases = list(by_lang.get(None, ()))
+                    tagged = sorted(t for t in by_lang if t is not None)
+                    if lang is None:
+                        phrases += [p for t in tagged for p in by_lang[t]]
+                    elif tagged:
+                        closest = closest_lang(lang, tagged)
+                        if closest is not None:
+                            phrases += by_lang[closest]
+                    if phrases:
+                        items.append((label, phrases))
+            plan = plans[lang] = (blacklist, required)
+        return plan
+
+    def _exclusion_sets(self, utterance: str, lang: Optional[str] = None) -> Tuple[list, list]:
+        """``(excluded, unanchored)`` labels for *utterance*.
+
+        OVOS-INTENT-2 §4.3: *excluded* labels have a blacklist phrase whose
+        words occur in the utterance as a contiguous sequence of whole words,
+        compared in ``_word_sequence`` form with each character of an
+        unspaced script (Han, kana, Thai and the others ``split_unspaced``
+        names) as a word of its own. OVOS-INTENT-2 §4.5: *unanchored* labels
+        have required keywords, none of which occurs by the same rule.
         """
         words = f" {split_unspaced(_word_sequence(utterance))} "
-        excluded: List[str] = []
-        # bus handlers register on other threads while this runs: read copies
-        for label, record in list(self._labels.items()):
-            by_lang = dict(record.required if required else record.blacklist)
-            if not any(by_lang.values()):
-                continue
-            phrases = list(by_lang.get(None, []))
-            tagged = sorted(t for t in by_lang if t is not None)
-            if lang is None:
-                phrases += [p for t in tagged for p in by_lang[t]]
-            elif tagged:
-                closest = closest_lang(lang, tagged)
-                if closest is not None:
-                    phrases += by_lang[closest]
-            occurs = any(f" {split_unspaced(p)} " in words for p in phrases)
-            if phrases and occurs != required:
-                excluded.append(label)
-        return excluded
+        blacklist, required = self._exclusion_plan(lang)
+        excluded = [label for label, phrases in blacklist
+                    if any(p in words for p in phrases)]
+        unanchored = [label for label, phrases in required
+                      if not any(p in words for p in phrases)]
+        return excluded, unanchored
+
+    def _excluded_labels(self, utterance: str, lang: Optional[str] = None) -> List[str]:
+        return self._exclusion_sets(utterance, lang)[0]
 
     def _session_disabled(self, message: Optional[Message]) -> frozenset:
         """Labels disabled (§8.5) for the caller's session.
@@ -195,8 +212,7 @@ class MatchingMixin:
         # match, they do not scope the fill.
         intent_context = (SessionManager.get(message).intent_context or {}) \
             if any(r.gate or r.slots for r in list(self._labels.values())) else {}
-        excluded = self._excluded_labels(utterance, lang)
-        unanchored = self._excluded_labels(utterance, lang, required=True)
+        excluded, unanchored = self._exclusion_sets(utterance, lang)
         blacklisted_intents, blacklisted_skills = self._session_blacklists(message)
         disabled = self._session_disabled(message)
         for skill_id, label, score in candidates:
