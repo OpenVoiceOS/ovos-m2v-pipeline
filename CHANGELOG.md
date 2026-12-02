@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.38.1a5](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.1a5) (2026-12-02)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a4...0.38.1a5)
+
+**Merged pull requests:**
+
+- perf: precompute exclusion phrases and cache dialect winners [\#370](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/370) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.38.1a4](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.1a4) (2026-12-02)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a3...0.38.1a4)
