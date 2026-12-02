@@ -352,25 +352,14 @@ class MatchingMixin:
         value = self.config.get(key)
         return float(value) if value is not None else defaults[key]
 
-    def match_high(self, utterances: List[str], lang: str, message: Message) -> Optional[IntentHandlerMatch]:
-        """
-        Matches the most likely intent for a given list of utterances using Model2Vec.
-
-        Args:
-            utterances: A list of utterances to match against the model.
-            lang: The language of the input utterance.
-            message: The incoming message containing additional context.
-
-        Returns:
-            An IntentHandlerMatch if a high-confidence match is found, None otherwise.
-        """
+    def _match_tier(self, utterances: List[str], lang: str, message: Message, key: str) -> Optional[IntentHandlerMatch]:
         if not utterances:
             return None
-        min_conf = self._min_conf("conf_high")
-        LOG.debug(f"Matching intents via Model2Vec (min_conf: {min_conf}) - {utterances[0]}")
+        min_conf = self._min_conf(key)
+        LOG.debug(f"Matching intents via Model2Vec ({key}: {min_conf}) - {utterances[0]}")
         for skill_id, label, prob, slots in self._match(utterances[0], message, lang):
             if prob < min_conf:
-                LOG.debug(f"discarding match: {label} - confidence < {min_conf}")
+                LOG.debug(f"discarding match: {label} - confidence < {min_conf} ({key})")
                 return None
             match = IntentHandlerMatch(
                 match_type=label,
@@ -382,65 +371,19 @@ class MatchingMixin:
             return match
         return None
 
+    def match_high(self, utterances: List[str], lang: str, message: Message) -> Optional[IntentHandlerMatch]:
+        """Match the first utterance at the conf_high threshold."""
+        return self._match_tier(utterances, lang, message, "conf_high")
+
     def match_medium(self, utterances: List[str], lang: str, message: Message) -> Optional[IntentHandlerMatch]:
-        """
-        Matches the most likely intent for a given list of utterances using Model2Vec.
-
-        Args:
-            utterances: A list of utterances to match against the model.
-            lang: The language of the input utterance.
-            message: The incoming message containing additional context.
-
-        Returns:
-            An IntentHandlerMatch if a medium-confidence match is found, None otherwise.
-        """
-        if not utterances:
-            return None
-        min_conf = self._min_conf("conf_medium")
-        LOG.debug(f"Matching intents via Model2Vec (min_conf: {min_conf}) - {utterances[0]}")
-        for skill_id, label, prob, slots in self._match(utterances[0], message, lang):
-            if prob < min_conf:
-                LOG.debug(f"discarding match: {label} - confidence < {min_conf}")
-                return None
-            match = IntentHandlerMatch(
-                match_type=label,
-                match_data={"utterance": utterances[0], "confidence": prob, **slots},
-                skill_id=skill_id or "ovos-m2v-pipeline",
-                utterance=utterances[0]
-            )
-            LOG.debug(f"Match: {match}")
-            return match
-        return None
+        """Match the first utterance at the conf_medium threshold."""
+        return self._match_tier(utterances, lang, message, "conf_medium")
 
     def match_low(self, utterances: List[str], lang: str, message: Message) -> Optional[IntentHandlerMatch]:
-        """
-        Matches the most likely intent for a given list of utterances using Model2Vec.
-
-        Args:
-            utterances: A list of utterances to match against the model.
-            lang: The language of the input utterance.
-            message: The incoming message containing additional context.
-
-        Returns:
-            An IntentHandlerMatch if a low-confidence match is found, None otherwise.
-        """
+        """Match the first utterance at the conf_low threshold, or delegate to the low prototype store."""
         if not utterances:
             return None
         low_prototype = getattr(self, "_low_prototype", None)
         if low_prototype is not None:
             return low_prototype.match_low(utterances, lang, message)
-        min_conf = self._min_conf("conf_low")
-        LOG.debug(f"Matching intents via Model2Vec (min_conf: {min_conf}) - {utterances[0]}")
-        for skill_id, label, prob, slots in self._match(utterances[0], message, lang):
-            if prob < min_conf:
-                LOG.debug(f"discarding match: {label} - confidence < {min_conf}")
-                return None
-            match = IntentHandlerMatch(
-                match_type=label,
-                match_data={"utterance": utterances[0], "confidence": prob, **slots},
-                skill_id=skill_id or "ovos-m2v-pipeline",
-                utterance=utterances[0]
-            )
-            LOG.debug(f"Match candidate: {match}")
-            return match
-        return None
+        return self._match_tier(utterances, lang, message, "conf_low")
