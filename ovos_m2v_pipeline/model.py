@@ -425,8 +425,7 @@ class ModelMixin:
         LOG.warning(f"Snapshot '{snapshot}' of '{model_path}' has no "
                     f"'{self._subfolder}/' copy cached; loading its root")
         self._subfolder = None
-        if hasattr(self, "_model_id"):
-            self._model_id = model_path
+        self._model_id = model_path
 
     def _snapshot_folder(self, model_path: str, snapshot: str) -> str:
         """The folder of ``snapshot`` to load. A default ``int8`` folder that
@@ -523,10 +522,6 @@ class ModelMixin:
         """
         if self.model is not None:
             return True
-        if not hasattr(self, "_model_lock"):
-            # object built via `__new__`, bypassing `__init__` (white-box
-            # tests): there is nothing to defer, `self.model` is simply unset
-            return False
         with self._model_lock:
             if self.model is not None:
                 return True
@@ -632,15 +627,7 @@ class ModelMixin:
         """Encode *sentences* now if the model is loaded, otherwise buffer
         the raw registration for ``_flush_pending_additions`` to encode once
         the deferred load completes."""
-        # `_model_lock` is only absent for objects built via `__new__` that
-        # skip `__init__` entirely (a handful of white-box tests) -- those
-        # already hand-set `self.model`, so fall back to the pre-deferred
-        # encode-now behaviour rather than crash.
-        lock = getattr(self, "_model_lock", None)
-        if lock is None:
-            return self.prototype_store.add(self.model, label, sentences, k=k,
-                                            cache_key=cache_key, lang=lang)
-        with lock:
+        with self._model_lock:
             if self.model is None:
                 self._pending_additions.append((label, list(sentences), k, cache_key, lang))
                 return len(sentences)

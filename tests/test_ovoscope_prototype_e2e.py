@@ -266,7 +266,7 @@ class TestPrototypeBlacklistE2E(_PrototypeE2EBase):
 
     def setUp(self):
         super().setUp()
-        self.pipeline.excluded_keywords = {}
+        self.pipeline._labels.clear()
         self._register_template("en-US", ["music video"])
         # the es-ES registration arrives last, as a skill loading its
         # secondary language sends it

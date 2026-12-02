@@ -93,10 +93,9 @@ class MatchingMixin:
         """
         words = f" {split_unspaced(_word_sequence(utterance))} "
         excluded: List[str] = []
-        store = self.required_keywords if required else self.excluded_keywords
         # bus handlers register on other threads while this runs: read copies
-        for label, by_lang in list(store.items()):
-            by_lang = dict(by_lang)
+        for label, record in list(self._labels.items()):
+            by_lang = dict(record.required if required else record.blacklist)
             if not any(by_lang.values()):
                 continue
             phrases = list(by_lang.get(None, []))
@@ -195,7 +194,7 @@ class MatchingMixin:
         # fill is independent of `requires_context`: the gate flags gate the
         # match, they do not scope the fill.
         intent_context = (SessionManager.get(message).intent_context or {}) \
-            if (self._context_gates or self._intent_slots) else {}
+            if any(r.gate or r.slots for r in list(self._labels.values())) else {}
         excluded = self._excluded_labels(utterance, lang)
         unanchored = self._excluded_labels(utterance, lang, required=True)
         blacklisted_intents, blacklisted_skills = self._session_blacklists(message)
@@ -213,7 +212,8 @@ class MatchingMixin:
             if label in self.ignore_labels:
                 LOG.debug(f"discarding match: {label} - in ignore_intents")
                 continue
-            gate = self._context_gates.get(label)
+            record = self._labels.get(label)
+            gate = record.gate if record else None
             if gate is not None:
                 requires, excludes = gate
                 if not gate_satisfied(intent_context, requires, excludes, owner_id=skill_id):
@@ -231,9 +231,8 @@ class MatchingMixin:
                 LOG.debug(f"discarding match: {label} - blacklisted in session")
                 continue
             slots: Dict[str, Any] = {}
-            slot_names = self._intent_slots.get(label)
-            if slot_names:
-                slots = context_slot_candidates(intent_context, slot_names,
+            if record and record.slots:
+                slots = context_slot_candidates(intent_context, record.slots,
                                                 owner_id=skill_id)
             # OVOS-INTENT-1 §5.6: the map fills what context left empty
             slots = self._fill_typed_slots(label, utterance, message, slots)
@@ -383,7 +382,6 @@ class MatchingMixin:
         """Match the first utterance at the conf_low threshold, or delegate to the low prototype store."""
         if not utterances:
             return None
-        low_prototype = getattr(self, "_low_prototype", None)
-        if low_prototype is not None:
-            return low_prototype.match_low(utterances, lang, message)
+        if self._low_prototype is not None:
+            return self._low_prototype.match_low(utterances, lang, message)
         return self._match_tier(utterances, lang, message, "conf_low")

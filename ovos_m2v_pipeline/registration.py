@@ -1,5 +1,6 @@
 import time
-from typing import List, Optional, Dict
+from dataclasses import dataclass, field
+from typing import Callable, List, Optional, Dict, Tuple
 from ovos_bus_client.message import Message
 from ovos_bus_client.session import SessionManager
 from ovos_spec_tools.language import standardize_lang
@@ -22,6 +23,28 @@ _REGISTRATION_WAIT_S = 5.0
 
 class _RegistrationRejected(Exception):
     """A template registration was rejected (and already logged)."""
+
+
+@dataclass
+class LabelRecord:
+    """What the pipeline keeps for one registered label."""
+    #: OVOS-INTENT-2 §4.3 suppression phrases by registration language
+    #: (``None`` when it named none), each in ``_word_sequence`` form. A
+    #: registration with no phrases still records its language, so an
+    #: utterance in that language never borrows a sibling dialect's phrases.
+    blacklist: Dict[Optional[str], List[str]] = field(default_factory=dict)
+    #: OVOS-INTENT-2 §4.5 required keywords, stored as ``blacklist``
+    required: Dict[Optional[str], List[str]] = field(default_factory=dict)
+    #: OVOS-CONTEXT-1 §6/§6.1 ``(requires_context, excludes_context)``
+    gate: Optional[Tuple[list, list]] = None
+    #: declared slot names (OVOS-CONTEXT-1 §7), read from the original samples
+    slots: List[str] = field(default_factory=list)
+    #: OVOS-INTENT-1 §5.6 declared slot types, ``{slot: type}``
+    slot_types: Dict[str, str] = field(default_factory=dict)
+    #: relative position (0..1) of each declared slot in its templates
+    slot_positions: Dict[str, float] = field(default_factory=dict)
+    #: slot -> the literal words a template puts right before it
+    slot_anchors: Dict[str, set] = field(default_factory=dict)
 
 
 class RegistrationMixin:
@@ -131,37 +154,62 @@ class RegistrationMixin:
             del self._registrations_in_flight[key]
         return remaining
 
-    def _forget_applied(self, match) -> None:
-        with self._applied_lock:
-            for key in [k for k in self._applied_registrations if match(k[0])]:
-                del self._applied_registrations[key]
-            self._applied_lock.notify_all()
+    def _forget(self, match: Callable[[str], bool], lang: Optional[str] = None) -> None:
+        """Drop what the pipeline keeps for every label that *match* accepts.
 
-    def _forget_pending(self, label: str, lang: Optional[str] = None) -> None:
-        """Drop any buffered-but-unencoded registration for *label*, in *lang*
-        only when given (mirrors ``prototype_store.remove`` for entries that
-        never reached the store)."""
+        With *lang*, drop only that language's ledger entries, buffered
+        additions and phrases, and the rest of a label only once no language
+        of it is left. The prototype store is the caller's to update.
+        """
         lang = standardize_lang(lang) if lang else None
         with self._applied_lock:
             for key in [k for k in self._applied_registrations
-                        if k[0] == label and (lang is None or k[1] == lang)]:
+                        if match(k[0]) and (lang is None or k[1] == lang)]:
                 del self._applied_registrations[key]
             self._applied_lock.notify_all()
-        pending = getattr(self, "_pending_additions", None)
-        if pending:
-            self._pending_additions = [
-                p for p in pending
-                if p[0] != label or (lang and (not p[4] or standardize_lang(p[4]) != lang))]
+        self._pending_additions = [
+            p for p in self._pending_additions
+            if not (match(p[0]) and (lang is None or (p[4] and standardize_lang(p[4]) == lang)))]
+        if lang:
+            for label, record in list(self._labels.items()):
+                if match(label):
+                    record.blacklist.pop(lang, None)
+                    record.required.pop(lang, None)
+            gone = lambda label: match(label) and not self._label_langs(label)
+        else:
+            gone = match
+        for label in [l for l in self.intents if gone(l)]:
+            self.intents.discard(label)
+        for label in [l for l in self._labels if gone(l)]:
+            del self._labels[label]
+        for session_id, disabled in list(self._disabled.items()):
+            disabled.difference_update([l for l in disabled if gone(l)])
+            if not disabled:
+                del self._disabled[session_id]
 
-    def _forget_pending_skill(self, skill_id: str) -> None:
-        """Drop buffered-but-unencoded registrations owned by *skill_id*
-        (mirrors ``prototype_store.remove_skill``)."""
-        self._forget_applied(lambda name: name.startswith(skill_id + ":"))
-        pending = getattr(self, "_pending_additions", None)
-        if pending:
-            prefix = skill_id + ":"
-            self._pending_additions = [p for p in pending
-                                       if not p[0].startswith(prefix)]
+    @property
+    def excluded_keywords(self) -> Dict[str, Dict[Optional[str], List[str]]]:
+        return {l: r.blacklist for l, r in self._labels.items() if r.blacklist}
+
+    @property
+    def required_keywords(self) -> Dict[str, Dict[Optional[str], List[str]]]:
+        return {l: r.required for l, r in self._labels.items() if r.required}
+
+    @property
+    def _context_gates(self) -> Dict[str, Tuple[list, list]]:
+        return {l: r.gate for l, r in self._labels.items() if r.gate}
+
+    @property
+    def _intent_slots(self) -> Dict[str, List[str]]:
+        return {l: r.slots for l, r in self._labels.items() if r.slots}
+
+    @property
+    def _intent_slot_types(self) -> Dict[str, Dict[str, str]]:
+        return {l: r.slot_types for l, r in self._labels.items() if r.slot_types}
+
+    @property
+    def _intent_slot_anchors(self) -> Dict[str, Dict[str, set]]:
+        return {l: r.slot_anchors for l, r in self._labels.items() if r.slot_types}
 
     def _initial_intent_sync(self) -> None:
         """Query adapt + padatious manifests once at startup.
@@ -480,25 +528,13 @@ class RegistrationMixin:
             name = name[:-len(".intent")]
         if name:
             self.prototype_store.remove(name)
-            self._forget_pending(name)
-            self.intents.discard(name)
-            self._context_gates.pop(name, None)
-            self._intent_slots.pop(name, None)
-            self._forget_slot_types(name)
-            self._forget_disabled(name)
+            self._forget(lambda label: label == name)
             LOG.debug(f"Prototype store: removed prototypes for '{name}'")
 
     def _handle_detach_skill(self, message: Message) -> None:
         skill_id: str = self._legacy_skill_id(message, message.msg_type)
         if skill_id:
             self.prototype_store.remove_skill(skill_id)
-            self._forget_pending_skill(skill_id)
-            self.intents = {i for i in self.intents if not i.startswith(skill_id + ":")}
-            self._context_gates = {l: g for l, g in self._context_gates.items()
-                                   if not l.startswith(skill_id + ":")}
-            self._intent_slots = {l: s for l, s in self._intent_slots.items()
-                                  if not l.startswith(skill_id + ":")}
-            self._forget_slot_types_skill(skill_id)
-            self._forget_disabled_skill(skill_id)
+            self._forget(lambda label: label.startswith(skill_id + ":"))
             self.entities.pop(skill_id, None)
             LOG.debug(f"Prototype store: removed prototypes for skill '{skill_id}'")

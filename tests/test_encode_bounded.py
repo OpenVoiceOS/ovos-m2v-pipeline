@@ -22,8 +22,9 @@ def test_store_add_disables_multiprocessing():
 def test_entity_expansion_is_bounded():
     """Two large entities in one template must not materialize the full
     cartesian product (observed: ~4.8M strings, 23G swap, OOM-kill)."""
-    from ovos_m2v_pipeline import MAX_ENTITY_EXPANSIONS, Model2VecIntentPipeline
-    p = Model2VecIntentPipeline.__new__(Model2VecIntentPipeline)
+    from ovos_m2v_pipeline import MAX_ENTITY_EXPANSIONS
+    from tests.test_intent4 import _make_prototype_pipeline
+    p = _make_prototype_pipeline()
     p.entities = {"dex": {"en-US": {"mon": [f"mon{i}" for i in range(2200)],
                                     "move": [f"move{i}" for i in range(2200)]}}}
     out = p._expand_entities(["can {mon} learn {move}"], "dex", "en-US")
@@ -37,8 +38,8 @@ def test_entity_expansion_is_bounded():
 
 
 def test_small_expansion_untouched():
-    from ovos_m2v_pipeline import Model2VecIntentPipeline
-    p = Model2VecIntentPipeline.__new__(Model2VecIntentPipeline)
+    from tests.test_intent4 import _make_prototype_pipeline
+    p = _make_prototype_pipeline()
     p.entities = {"wx": {"en-US": {"city": ["porto", "lisbon"]}}}
     out = p._expand_entities(["weather in {city}"], "wx", "en-US")
     assert sorted(out) == ["weather in lisbon", "weather in porto"]
@@ -69,27 +70,11 @@ def test_padatious_labels_dealias_to_canonical():
     import numpy as np
     from ovos_utils.fakebus import FakeBus
     from ovos_bus_client.message import Message
-    from ovos_m2v_pipeline import Model2VecPrototypePipeline
-    p = Model2VecPrototypePipeline.__new__(Model2VecPrototypePipeline)
-    p.ignore_labels = set()
-    p.intents = set()
-    p._context_gates = {}
-    p._intent_slots = {}
-    p._intent_slot_types = {}
-    p._intent_slot_positions = {}
-    p._intent_slot_anchors = {}
-    p._disabled = {}
+    from tests.test_intent4 import _make_prototype_pipeline
+    p = _make_prototype_pipeline({"prototype_cache": False})
     p.model = mock.Mock()
     p.model.encode.side_effect = \
         lambda sents, **kw: np.ones((len(sents), 4), dtype=np.float32)
-    from ovos_m2v_pipeline import PrototypeIntentStore
-    p.prototype_store = PrototypeIntentStore()
-    p._prototype_k = None
-    p.entities = {}
-    p._prototype_cache_enabled = False
-    p._applied_registrations = {}
-    p._applied_lock = threading.Condition()
-    p._registrations_in_flight = {}
     p._handle_register_padatious(Message(
         "padatious:register_intent",
         {"name": "skill.test:go.intent", "samples": ["go to work"]},

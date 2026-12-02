@@ -21,7 +21,7 @@ from ovos_m2v_pipeline.slots import (
     word_sequence as _word_sequence,
     expand_entities,
 )
-from ovos_m2v_pipeline.registration import _RegistrationRejected, RegistrationMixin
+from ovos_m2v_pipeline.registration import LabelRecord, _RegistrationRejected, RegistrationMixin
 
 class Intent4Mixin:
     """OVOS-INTENT-4 handlers, entities, slot types and context gates."""
@@ -166,11 +166,12 @@ class Intent4Mixin:
         # this language; re-registering the pair replaces them (§8.1)
         # and the OVOS-INTENT-2 §4.5 required keywords, kept the same way
         lang_key = standardize_lang(reg_lang) if reg_lang else None
-        for store, field in ((self.excluded_keywords, "blacklist"),
-                             (self.required_keywords, "required_keywords")):
+        record = self._labels.setdefault(label, LabelRecord())
+        for store, field in ((record.blacklist, "blacklist"),
+                             (record.required, "required_keywords")):
             phrases = [_word_sequence(p) for p in message.data.get(field) or []
                        if isinstance(p, str)]
-            store.setdefault(label, {})[lang_key] = [p for p in phrases if p]
+            store[lang_key] = [p for p in phrases if p]
 
         # Classifier mode is frozen: only gate the (already trained) label.
         if self.prototype_store is None:
@@ -261,12 +262,10 @@ class Intent4Mixin:
         enforced at match time, plus the label's declared slot names so
         OVOS-CONTEXT-1 §7 can fill them from live context. Absent declarations
         clear any stale entry."""
+        record = self._labels.setdefault(label, LabelRecord())
         requires = message.data.get("requires_context")
         excludes = message.data.get("excludes_context")
-        if requires or excludes:
-            self._context_gates[label] = (requires or [], excludes or [])
-        else:
-            self._context_gates.pop(label, None)
+        record.gate = (requires or [], excludes or []) if requires or excludes else None
 
         # Parse declared slot names from the ORIGINAL samples, before entity
         # expansion rewrites the ``{slot}`` placeholders into concrete
@@ -279,14 +278,11 @@ class Intent4Mixin:
             for slot in _SLOT_RE.findall(strip_type_prefixes(sample)):
                 if slot not in slot_names:
                     slot_names.append(slot)
-        if slot_names:
-            self._intent_slots[label] = slot_names
-        else:
-            self._intent_slots.pop(label, None)
-        self._store_slot_types(label, message.data.get("samples") or [],
+        record.slots = slot_names
+        self._store_slot_types(label, record, message.data.get("samples") or [],
                                message.data.get("slot_types"))
 
-    def _store_slot_types(self, label: str, samples: List[str],
+    def _store_slot_types(self, label: str, record: LabelRecord, samples: List[str],
                           payload_types: Any) -> None:
         """Record the OVOS-INTENT-1 §5.6 declaration for ``label``: the
         ``{type:name}`` prefixes of the original samples, plus a
@@ -301,7 +297,7 @@ class Intent4Mixin:
         if isinstance(payload_types, dict):
             declared.update({str(k): str(v) for k, v in payload_types.items()})
         if not declared:
-            self._forget_slot_types(label)
+            record.slot_types, record.slot_positions, record.slot_anchors = {}, {}, {}
             return
         positions: Dict[str, List[float]] = {}
         anchors: Dict[str, set] = {}
@@ -315,19 +311,9 @@ class Intent4Mixin:
                     words = bare[:m.start()].split()
                     if words and "{" not in words[-1] and "}" not in words[-1]:
                         anchors.setdefault(m.group(1), set()).add(words[-1].lower())
-        self._intent_slot_types[label] = declared
-        self._intent_slot_positions[label] = {
-            slot: sum(v) / len(v) for slot, v in positions.items()}
-        self._intent_slot_anchors[label] = anchors
-
-    def _forget_slot_types(self, label: str) -> None:
-        self._intent_slot_types.pop(label, None)
-        self._intent_slot_positions.pop(label, None)
-        self._intent_slot_anchors.pop(label, None)
-
-    def _forget_slot_types_skill(self, skill_id: str) -> None:
-        for label in [l for l in self._intent_slot_types if l.startswith(skill_id + ":")]:
-            self._forget_slot_types(label)
+        record.slot_types = declared
+        record.slot_positions = {slot: sum(v) / len(v) for slot, v in positions.items()}
+        record.slot_anchors = anchors
 
     def _fill_typed_slots(self, label: str, utterance: str,
                           message: Optional[Message],
@@ -351,8 +337,8 @@ class Intent4Mixin:
         A slot already filled (OVOS-CONTEXT-1 §7 context) is kept.
         ``Match.slots[name]`` is the surface string (PIPELINE-1 §4.3).
         """
-        declared = self._intent_slot_types.get(label)
-        if not declared or message is None:
+        record = self._labels.get(label)
+        if record is None or not record.slot_types or message is None:
             return slots
         raw = message.data.get("typed_slots")
         if not isinstance(raw, dict) or not raw:
@@ -363,14 +349,14 @@ class Intent4Mixin:
         except MalformedTypedSlots as exc:
             LOG.warning(f"ignoring a malformed typed_slots map (INTENT-1 5.6): {exc}")
             return slots
-        positions = self._intent_slot_positions.get(label, {})
-        anchors = self._intent_slot_anchors.get(label, {})
+        positions = record.slot_positions
+        anchors = record.slot_anchors
         length = max(1, len(utterance))
         filled = dict(slots)
         # an entry fills at most one slot: two slots of one type that
         # share an anchor word must not collapse onto the same reading
         consumed: set = set()
-        for slot, slot_type in declared.items():
+        for slot, slot_type in record.slot_types.items():
             if filled.get(slot) is not None:
                 continue
             entries = [e for e in typed.get(slot_type, [])
@@ -492,23 +478,7 @@ class Intent4Mixin:
         lang = standardize_lang(lang) if lang else None
         if self.prototype_store is not None:
             self.prototype_store.remove(label, lang)
-            self._forget_pending(label, lang)
-        if lang:
-            for store in (self.excluded_keywords, self.required_keywords):
-                by_lang = store.get(label, {})
-                by_lang.pop(lang, None)
-                if not by_lang:
-                    store.pop(label, None)
-            if self._label_langs(label):
-                LOG.debug(f"Model2Vec: deregistered INTENT-4 intent '{label}' [{lang}]")
-                return
-        self.intents.discard(label)
-        self._context_gates.pop(label, None)
-        self._intent_slots.pop(label, None)
-        self._forget_slot_types(label)
-        self.excluded_keywords.pop(label, None)
-        self.required_keywords.pop(label, None)
-        self._forget_disabled(label)
+        self._forget(lambda l: l == label, lang)
         LOG.debug(f"Model2Vec: deregistered INTENT-4 intent '{label}'")
 
     def _handle_intent4_deregister_entity(self, message: Message) -> None:
@@ -537,18 +507,7 @@ class Intent4Mixin:
             return
         if self.prototype_store is not None:
             self.prototype_store.remove_skill(skill_id)
-            self._forget_pending_skill(skill_id)
-        self.intents = {i for i in self.intents if not i.startswith(skill_id + ":")}
-        self._context_gates = {l: g for l, g in self._context_gates.items()
-                               if not l.startswith(skill_id + ":")}
-        self._intent_slots = {l: s for l, s in self._intent_slots.items()
-                              if not l.startswith(skill_id + ":")}
-        self._forget_slot_types_skill(skill_id)
-        self.excluded_keywords = {i: kw for i, kw in self.excluded_keywords.items()
-                                  if not i.startswith(skill_id + ":")}
-        self.required_keywords = {i: kw for i, kw in self.required_keywords.items()
-                                  if not i.startswith(skill_id + ":")}
-        self._forget_disabled_skill(skill_id)
+        self._forget(lambda l: l.startswith(skill_id + ":"))
         self.entities.pop(skill_id, None)
         LOG.debug(f"Model2Vec: deregistered all INTENT-4 registrations for skill '{skill_id}'")
 
@@ -579,8 +538,8 @@ class Intent4Mixin:
 
     def _label_langs(self, label: str) -> set:
         """Languages that still hold a registration of *label*."""
-        langs = set(self.excluded_keywords.get(label, {}))
-        langs |= set(self.required_keywords.get(label, {}))
+        record = self._labels.get(label)
+        langs = set(record.blacklist) | set(record.required) if record else set()
         if self.prototype_store is not None:
             langs |= self.prototype_store._langs_by_label.get(label, set())
             langs |= {standardize_lang(p[4]) for p in self._pending_additions
@@ -593,16 +552,3 @@ class Intent4Mixin:
             return True
         return (self.prototype_store is not None
                 and label in self.prototype_store.unique_labels)
-
-    def _forget_disabled(self, label: str) -> None:
-        """Drop a deregistered label from every session's disabled set:
-        deregistering resets enabled/disabled state (§8.1, §8.5)."""
-        for session_id in list(self._disabled):
-            self._disabled[session_id].discard(label)
-            if not self._disabled[session_id]:
-                del self._disabled[session_id]
-
-    def _forget_disabled_skill(self, skill_id: str) -> None:
-        for label in {l for s in self._disabled.values() for l in s
-                      if l.startswith(skill_id + ":")}:
-            self._forget_disabled(label)
