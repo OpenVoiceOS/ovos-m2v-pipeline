@@ -87,7 +87,7 @@ class TestPrototypeLanguagePartition(unittest.TestCase):
         _register(p, "skill_en:greet", "skill_en", ["hi there"], "en-US")
         _register(p, "skill_pt:cumprimento", "skill_pt", ["ola"], "pt-PT")
 
-        candidates = list(p._match_prototype(query, message=None, lang="en-US"))
+        candidates = list(p._matcher.candidates(query, message=None, lang="en-US"))
         labels = [label for _, label, _ in candidates]
 
         self.assertIn("skill_en:greet", labels)
@@ -133,7 +133,7 @@ class TestPrototypeLanguagePartition(unittest.TestCase):
         _register(p, "skill_en:lights_on", "skill_en",
                   ["switch the lights on"], "en-US")
 
-        candidates = list(p._match_prototype(
+        candidates = list(p._matcher.candidates(
             "turn on the lights", message=None, lang="en-GB"))
         labels = [label for _, label, _ in candidates]
         self.assertIn("skill_en:lights_on", labels)
@@ -149,7 +149,7 @@ class TestPrototypeLanguagePartition(unittest.TestCase):
 
         _register(p, "skill_pt:luzes", "skill_pt", ["ligar as luzes"], "pt-PT")
 
-        candidates = list(p._match_prototype(
+        candidates = list(p._matcher.candidates(
             "turn on the lights", message=None, lang="en-US"))
         self.assertEqual(candidates, [])
 
@@ -192,7 +192,7 @@ class TestPrototypeLanguagePartition(unittest.TestCase):
         _register(p, "skill_light:off", "skill_light",
                   ["turn off the lights"], "en-US")
 
-        candidates = list(p._match_prototype(query, message=None, lang="en-AU"))
+        candidates = list(p._matcher.candidates(query, message=None, lang="en-AU"))
         labels = [label for _, label, _ in candidates]
 
         self.assertIn("skill_light:off", labels)
@@ -219,7 +219,7 @@ class TestPrototypeLanguagePartition(unittest.TestCase):
         _register(p, "skill_alarm:alarm", "skill_alarm",
                   ["set an alarm"], "en-GB")
 
-        candidates = list(p._match_prototype(query, message=None, lang="pt-BR"))
+        candidates = list(p._matcher.candidates(query, message=None, lang="pt-BR"))
         labels = {label: score for _, label, score in candidates}
 
         # skill_light:on keeps only its pt-PT partition for the pt-BR
@@ -231,7 +231,7 @@ class TestPrototypeLanguagePartition(unittest.TestCase):
         # dialect distance to the query, unaffected by skill_light:on's
         # en-US/pt-PT partitioning decision: en-US resolves it for an
         # en-AU query even though skill_light:on now favours pt-PT
-        candidates_au = list(p._match_prototype(
+        candidates_au = list(p._matcher.candidates(
             "turn on the lights", message=None, lang="en-AU"))
         labels_au = {label: score for _, label, score in candidates_au}
         self.assertIn("skill_light:on", labels_au)
@@ -308,8 +308,8 @@ class TestPrototypeCacheKeyIncludesLang(unittest.TestCase):
             _register(p2, "skill_a:greet", "skill_a", ["ola"], "pt-PT")
             p2.model.encode.assert_not_called()
 
-            candidates_en = list(p2._match_prototype("hi there", message=None, lang="en-US"))
-            candidates_pt = list(p2._match_prototype("ola", message=None, lang="pt-PT"))
+            candidates_en = list(p2._matcher.candidates("hi there", message=None, lang="en-US"))
+            candidates_pt = list(p2._matcher.candidates("ola", message=None, lang="pt-PT"))
             self.assertEqual(candidates_en[0][1], "skill_a:greet")
             self.assertEqual(candidates_pt[0][1], "skill_a:greet")
 

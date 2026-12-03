@@ -532,7 +532,7 @@ class TestPrebuiltIsNotAnAllowList(unittest.TestCase):
 
         self.assertEqual(p1.intents, set())
         self.assertEqual(len(p1.prototype_store), 0)
-        candidates = list(p1._match_prototype("nuke the reactor"))
+        candidates = list(p1._matcher.candidates("nuke the reactor"))
         self.assertEqual(candidates, [])
 
     def test_stale_label_only_registered_sibling_is_matchable(self):
@@ -577,7 +577,7 @@ class TestPrebuiltIsNotAnAllowList(unittest.TestCase):
             np.sort(p1.prototype_store.unique_labels), ["test_skill:demo"])
         candidates = dict(
             (label, score) for _, label, score in
-            p1._match_prototype("nuke the reactor"))
+            p1._matcher.candidates("nuke the reactor"))
         self.assertNotIn("stale", candidates)
         self.assertEqual(len(p1.prototype_store), len(live_samples))
 

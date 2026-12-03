@@ -106,7 +106,7 @@ def build_snapshot():
     snapshot = {}
     for lang, queries in QUERIES.items():
         for query in queries:
-            top = islice(pipeline._match_prototype(query, lang=lang), 3)
+            top = islice(pipeline._matcher.candidates(query, lang=lang), 3)
             snapshot[f"{lang}|{query}"] = [[label, round(float(score), 4)]
                                            for _skill, label, score in top]
     return snapshot

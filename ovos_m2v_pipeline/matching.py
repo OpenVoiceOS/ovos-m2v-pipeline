@@ -186,13 +186,8 @@ class MatchingMixin:
             # `_ensure_model`) -- no match for THIS utterance, matching
             # resumes automatically once the deferred load completes.
             return
-        if self.prototype_store is not None:
-            # Prototypes are embedded in ``word_sequence`` form and the stock
-            # transformer chain does not lowercase, so the query is put in
-            # that same form before it is scored.
-            candidates = self._match_prototype(_word_sequence(utterance), message, lang)
-        else:
-            candidates = self._match_classifier(utterance, message)
+        matcher = self._matcher
+        candidates = matcher.candidates(matcher.query_form(utterance), message, lang)
         # OVOS-CONTEXT-1 §6/§6.1 context gate + OVOS-INTENT-4 §6.1 blacklist +
         # session blacklists — applied together so a candidate must survive all
         # three to be yielded. Surviving candidates additionally receive their
@@ -223,7 +218,7 @@ class MatchingMixin:
             # canonical label so it works uniformly across classifier and
             # prototype mode, and covers special (OCP/stop/query) labels once
             # mapped. `valid_labels` is checked earlier, against the raw model
-            # label, in `_match_classifier`/`_match_prototype` (see there for
+            # label, in the matcher's `candidates` (see there for
             # why).
             if label in self.ignore_labels:
                 LOG.debug(f"discarding match: {label} - in ignore_intents")
@@ -254,106 +249,19 @@ class MatchingMixin:
             slots = self._fill_typed_slots(label, utterance, message, slots)
             yield skill_id, label, score, slots
 
-    def _match_classifier(self, utterance: str,
-                           message: Optional[Message] = None) -> Iterable[Tuple[str, str, float]]:
-        """Classifier-mode matching using softmax probabilities."""
-        inputs = [utterance]
-        probs_ = self.model.predict_proba(inputs)
-        # Include special-case labels gated by the session's active pipelines.
-        special = self._allowed_special_labels(message)
-        # A model trained before a skill renamed an intent file still emits the
-        # old label. Keep it when the skill registers the new name (and not the
-        # old one), so the renamed intent stays reachable; it is resolved to the
-        # new name below.
-        renamed = self._renamed_labels_to_route()
-        mask = np.isin(self.model.classes_,
-                       list(self.intents) + list(special) + list(renamed))
-        if not mask.any():
-            LOG.warning("No model classes match registered intents")
-            return
-        classes = self.model.classes_[mask]
-        probs = probs_[:, mask]
-        # Renormalize probs over the surviving subset
-        if self.config.get("renormalize"):
-            row_sum = probs.sum(axis=1, keepdims=True)
-            probs = np.where(row_sum > 0, probs / row_sum, probs)
-
-        # Associate predictions with labels
-        for input_text, prob_row in zip(inputs, probs):
-            # Zip together class labels with their probabilities
-            class_probs = list(zip(classes, prob_row))
-            # Sort by probability descending
-            class_probs.sort(key=lambda x: x[1], reverse=True)
-            for label, prob in class_probs:
-                LOG.debug(f"Match candidate: {label} - prob: {prob}")
-
-                # `valid_labels` describes the model's raw label vocabulary
-                # (labels.json), so it is checked BEFORE the special-label map
-                # below rewrites e.g. "ocp:play" to "ovos.common_play.play_search"
-                # — otherwise a manifest listing the raw training labels would
-                # silently discard every OCP/stop/common_query match.
-                if self.valid_labels is not None and label not in self.valid_labels:
-                    LOG.debug(f"discarding match: {label} - not in valid_labels")
-                    continue
-
-                # old model label of a renamed intent -> the name registered now
-                label = renamed.get(label, label)
-
-                # HACK: special case for OCP, it isnt a regular intent
-                skill_id, label = self._apply_special_label_map(label)
-
-                yield skill_id, label, float(prob)
-
-    def _renamed_labels_to_route(self) -> Dict[str, str]:
+    def _renamed_labels_to_route(self, intents=None) -> Dict[str, str]:
         """``RENAMED_LABELS`` entries to apply for the intents registered now.
 
         An entry applies when the skill registers the new name and not the old
         one. A skill that still registers the old name keeps it, and a user
         ``label_map`` entry for the old label takes precedence over the rename.
         """
+        if intents is None:
+            intents = self.intents
         user_map = self.config.get("label_map") or {}
         return {old: new for old, new in RENAMED_LABELS.items()
-                if new in self.intents and old not in self.intents
+                if new in intents and old not in intents
                 and old not in user_map}
-
-    def _match_prototype(self, utterance: str,
-                         message: Optional[Message] = None,
-                         lang: Optional[str] = None) -> Iterable[Tuple[str, str, float]]:
-        """Cosine nearest-neighbour against the prototype store.
-
-        Special labels (ocp:play, common_query:common_query, stop:stop) are
-        only forwarded when the matching downstream pipeline is present in the
-        caller's session, consistent with classifier mode.
-
-        ``lang``, the utterance's BCP-47 tag, restricts candidates to
-        prototypes registered in that language's partition of the store (see
-        ``PrototypeIntentStore.scores``) -- without it, prototypes registered
-        for one language would compete for utterances in every other
-        language sharing the same multilingual embedding space.
-        """
-        emb = self.model.encode([utterance], use_multiprocessing=False)[0]
-        label_scores = self.prototype_store.scores(emb, lang=lang)
-        special = self._allowed_special_labels(message)
-        # secondary key on the label breaks ties deterministically: label
-        # registration order (a concurrent bus-executor race across boots,
-        # see PrototypeIntentStore._lock) must never decide the winner.
-        for label, score in sorted(label_scores.items(),
-                                    key=lambda x: (-x[1], x[0])):
-            LOG.debug(f"Match candidate: {label} - cosine: {score:.4f}")
-            if label in self.ignore_labels:
-                continue
-            # Gate special labels the same way as classifier mode
-            if label in _SPECIAL_LABELS and label not in special:
-                LOG.debug(f"discarding special label: {label} - not in session pipeline")
-                continue
-            # `valid_labels` is NOT applied here: it is a classifier-only
-            # allow-list drawn from the model manifest's frozen training
-            # vocabulary. Prototype labels are registered at runtime and are
-            # legitimately absent from that manifest, so the prototype store
-            # already IS the allow-list — every label it holds was explicitly
-            # registered.
-            skill_id, label = self._apply_special_label_map(label)
-            yield skill_id, label, score
 
     # ------------------------------------------------------------------
     # Confidence-tier API
@@ -401,3 +309,119 @@ class MatchingMixin:
         if self._low_prototype is not None:
             return self._low_prototype.match_low(utterances, lang, message)
         return self._match_tier(utterances, lang, message, "conf_low")
+
+
+class ClassifierMatcher:
+    """Softmax probabilities of the trained head, kept to the registered intents."""
+
+    def __init__(self, pipeline):
+        self.pipeline = pipeline
+        #: ``(key, classes_, mask, classes, renamed)`` of the last call
+        self._routes_cache = None
+
+    def _routes(self, special: set):
+        """``(mask, classes, renamed)``: the model classes that may match.
+
+        Cached against the inputs themselves: registered intents, special
+        labels, the user ``label_map`` keys, the model's ``classes_`` array.
+        """
+        pipeline = self.pipeline
+        classes_ = pipeline.model.classes_
+        # one snapshot for the key and the mask: a bus thread may change intents
+        intents = frozenset(pipeline.intents)
+        key = (intents, frozenset(special),
+               frozenset(pipeline.config.get("label_map") or ()))
+        cached = self._routes_cache
+        if cached is not None and cached[0] == key and cached[1] is classes_:
+            return cached[2:]
+        # A model trained before a skill renamed an intent file still emits the
+        # old label. Keep it when the skill registers the new name (and not the
+        # old one), so the renamed intent stays reachable.
+        renamed = pipeline._renamed_labels_to_route(intents)
+        mask = np.isin(classes_, [*intents, *special, *renamed])
+        routes = (mask, classes_[mask], renamed)
+        self._routes_cache = (key, classes_, *routes)
+        return routes
+
+    @staticmethod
+    def query_form(utterance: str) -> str:
+        """The head scores the utterance as given."""
+        return utterance
+
+    def candidates(self, utterance: str, message: Optional[Message] = None,
+                   lang: Optional[str] = None) -> Iterable[Tuple[str, str, float]]:
+        pipeline = self.pipeline
+        inputs = [utterance]
+        probs_ = pipeline.model.predict_proba(inputs)
+        # Include special-case labels gated by the session's active pipelines.
+        special = pipeline._allowed_special_labels(message)
+        mask, classes, renamed = self._routes(special)
+        if not mask.any():
+            LOG.warning("No model classes match registered intents")
+            return
+        probs = probs_[:, mask]
+        # Renormalize probs over the surviving subset
+        if pipeline.config.get("renormalize"):
+            row_sum = probs.sum(axis=1, keepdims=True)
+            probs = np.where(row_sum > 0, probs / row_sum, probs)
+
+        for prob_row in probs:
+            class_probs = sorted(zip(classes, prob_row), key=lambda x: x[1], reverse=True)
+            for label, prob in class_probs:
+                LOG.debug(f"Match candidate: {label} - prob: {prob}")
+
+                # `valid_labels` describes the model's raw label vocabulary
+                # (labels.json), so it is checked BEFORE the special-label map
+                # below rewrites e.g. "ocp:play" to "ovos.common_play.play_search"
+                # — otherwise a manifest listing the raw training labels would
+                # silently discard every OCP/stop/common_query match.
+                if pipeline.valid_labels is not None and label not in pipeline.valid_labels:
+                    LOG.debug(f"discarding match: {label} - not in valid_labels")
+                    continue
+
+                # old model label of a renamed intent -> the name registered now
+                label = renamed.get(label, label)
+
+                # HACK: special case for OCP, it isnt a regular intent
+                skill_id, label = pipeline._apply_special_label_map(label)
+
+                yield skill_id, label, float(prob)
+
+
+class PrototypeMatcher:
+    """Cosine nearest neighbour against the prototype store."""
+
+    def __init__(self, pipeline):
+        self.pipeline = pipeline
+
+    @staticmethod
+    def query_form(utterance: str) -> str:
+        """Prototypes are embedded in ``word_sequence`` form and the stock
+        transformer chain does not lowercase, so the query takes that form."""
+        return _word_sequence(utterance)
+
+    def candidates(self, utterance: str, message: Optional[Message] = None,
+                   lang: Optional[str] = None) -> Iterable[Tuple[str, str, float]]:
+        """Special labels are forwarded only when their downstream pipeline is
+        in the caller's session. *lang* restricts candidates to the store
+        partition closest to it (``PrototypeIntentStore.scores``), so that
+        prototypes of one language do not compete in another.
+        """
+        pipeline = self.pipeline
+        emb = pipeline.model.encode([utterance], use_multiprocessing=False)[0]
+        label_scores = pipeline.prototype_store.scores(emb, lang=lang)
+        special = pipeline._allowed_special_labels(message)
+        # the label as secondary key keeps ties deterministic: registration
+        # order (a bus-executor race) must never decide the winner
+        for label, score in sorted(label_scores.items(),
+                                   key=lambda x: (-x[1], x[0])):
+            LOG.debug(f"Match candidate: {label} - cosine: {score:.4f}")
+            if label in pipeline.ignore_labels:
+                continue
+            if label in _SPECIAL_LABELS and label not in special:
+                LOG.debug(f"discarding special label: {label} - not in session pipeline")
+                continue
+            # `valid_labels` is a classifier-only allow-list from the model
+            # manifest; the prototype store holds only registered labels.
+            skill_id, label = pipeline._apply_special_label_map(label)
+            yield skill_id, label, score
