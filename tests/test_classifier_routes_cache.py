@@ -123,3 +123,22 @@ def test_a_user_label_map_entry_for_the_old_label_disables_the_rename():
     assert _top(p) == [(NEW, 0.7)]
     p.config["label_map"] = {OLD: "skill.x:other"}
     assert _top(p) == []
+
+
+def test_a_detach_during_a_match_leaves_no_wrong_cache_entry():
+    p = _pipeline({A, B})
+
+    class DetachAfterFirstRead:
+        """Intents that a bus thread shrinks right after the matcher reads them."""
+
+        def __iter__(self):
+            p.intents = {A}
+            return iter({A, B})
+
+        def __contains__(self, label):
+            return label in {A, B}
+
+    p.intents = DetachAfterFirstRead()
+    _top(p)
+    p.intents = {A, B}
+    assert _top(p) == [(A, 0.5), (B, 0.3)]

@@ -249,16 +249,18 @@ class MatchingMixin:
             slots = self._fill_typed_slots(label, utterance, message, slots)
             yield skill_id, label, score, slots
 
-    def _renamed_labels_to_route(self) -> Dict[str, str]:
+    def _renamed_labels_to_route(self, intents=None) -> Dict[str, str]:
         """``RENAMED_LABELS`` entries to apply for the intents registered now.
 
         An entry applies when the skill registers the new name and not the old
         one. A skill that still registers the old name keeps it, and a user
         ``label_map`` entry for the old label takes precedence over the rename.
         """
+        if intents is None:
+            intents = self.intents
         user_map = self.config.get("label_map") or {}
         return {old: new for old, new in RENAMED_LABELS.items()
-                if new in self.intents and old not in self.intents
+                if new in intents and old not in intents
                 and old not in user_map}
 
     # ------------------------------------------------------------------
@@ -320,13 +322,14 @@ class ClassifierMatcher:
     def _routes(self, special: set):
         """``(mask, classes, renamed)``: the model classes that may match.
 
-        Cached against the inputs themselves (registered intents, special
-        labels, the user ``label_map`` keys, the model's ``classes_`` array),
-        so no write to them can leave a stale entry.
+        Cached against the inputs themselves: registered intents, special
+        labels, the user ``label_map`` keys, the model's ``classes_`` array.
         """
         pipeline = self.pipeline
         classes_ = pipeline.model.classes_
-        key = (frozenset(pipeline.intents), frozenset(special),
+        # one snapshot for the key and the mask: a bus thread may change intents
+        intents = frozenset(pipeline.intents)
+        key = (intents, frozenset(special),
                frozenset(pipeline.config.get("label_map") or ()))
         cached = self._routes_cache
         if cached is not None and cached[0] == key and cached[1] is classes_:
@@ -334,8 +337,8 @@ class ClassifierMatcher:
         # A model trained before a skill renamed an intent file still emits the
         # old label. Keep it when the skill registers the new name (and not the
         # old one), so the renamed intent stays reachable.
-        renamed = pipeline._renamed_labels_to_route()
-        mask = np.isin(classes_, [*pipeline.intents, *special, *renamed])
+        renamed = pipeline._renamed_labels_to_route(intents)
+        mask = np.isin(classes_, [*intents, *special, *renamed])
         routes = (mask, classes_[mask], renamed)
         self._routes_cache = (key, classes_, *routes)
         return routes
