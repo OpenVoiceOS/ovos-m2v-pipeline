@@ -543,7 +543,7 @@ class Intent4Mixin:
         record = self._labels.get(label)
         langs = set(record.blacklist) | set(record.required) if record else set()
         if self.prototype_store is not None:
-            langs |= self.prototype_store._langs_by_label.get(label, set())
+            langs |= self.prototype_store.langs_for(label)
             langs |= {standardize_lang(p[4]) for p in self._pending_additions
                       if p[0] == label and p[4]}
         langs.discard(None)

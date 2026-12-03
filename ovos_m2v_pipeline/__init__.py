@@ -33,7 +33,12 @@ from ovos_m2v_pipeline.model import (  # noqa: F401
 from ovos_m2v_pipeline.store import PrototypeIntentStore
 from ovos_m2v_pipeline.registration import LabelRecord, RegistrationMixin
 from ovos_m2v_pipeline.intent4 import Intent4Mixin
-from ovos_m2v_pipeline.matching import DEFAULT_CONF, MatchingMixin  # noqa: F401
+from ovos_m2v_pipeline.matching import (  # noqa: F401
+    DEFAULT_CONF,
+    ClassifierMatcher,
+    MatchingMixin,
+    PrototypeMatcher,
+)
 
 
 # Default ``label_map`` layer: model label -> (skill_id, canonical_label).
@@ -160,11 +165,11 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
         user_map = self.config.get("label_map") or {}
         self.label_map: Dict[str, Any] = {**_SPECIAL_LABEL_MAP, **manifest_map, **user_map}
         #: Allow-list of raw model labels eligible to match in classifier mode
-        #: (`_match_classifier`), checked BEFORE `label_map` resolution
+        #: (`ClassifierMatcher`), checked BEFORE `label_map` resolution
         #: (pre-mapping): a manifest's `valid_labels` describes the model's
         #: label vocabulary, not the post-map bus topics. `None` disables the
         #: allow-list check. Not consulted in prototype mode
-        #: (`_match_prototype`): the prototype store is itself the allow-list,
+        #: (`PrototypeMatcher`): the prototype store is itself the allow-list,
         #: since it only ever holds runtime-registered labels.
         self.valid_labels: Optional[List[str]] = self.config.get("valid_labels")
         if self.valid_labels is None:
@@ -268,6 +273,7 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
                 tau=self._prototype_tau,
                 cache=cache,
             )
+            self._matcher = PrototypeMatcher(self)
 
             #: label -> cache key recorded by a loaded prebuilt artifact (see
             #: ``prebuilt_prototypes`` below); a live registration whose own
@@ -286,7 +292,7 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
             self._prebuilt_active: bool = False
             #: the artifact loaded from `prebuilt_prototypes`, held aside --
             #: never installed as `self.prototype_store` directly. The live
-            #: store is the registration allow-list (see `_match_prototype`)
+            #: store is the registration allow-list (see `PrototypeMatcher`)
             #: and must start exactly as empty as it would with no prebuilt
             #: artifact at all; `_install_prebuilt_label` copies one label's
             #: rows across only once a live registration actually earns them.
@@ -328,6 +334,7 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
             )
         else:
             self.prototype_store = None
+            self._matcher = ClassifierMatcher(self)
             low_tier = self.config.get("low_tier", "prototype")
             if low_tier not in ("prototype", "classifier"):
                 raise ValueError(f"low_tier must be 'prototype' or "

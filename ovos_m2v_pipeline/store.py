@@ -246,6 +246,10 @@ class PrototypeIntentStore:
                 [self._decompose(str(l))[0] for l in self._labels], dtype=object
             )
 
+    def langs_for(self, label: str) -> frozenset:
+        """The BCP-47 tags *label* is registered in."""
+        return frozenset(self._langs_by_label.get(label, ()))
+
     def holds(self, label: str, lang: Optional[str] = None) -> bool:
         """Whether the store has prototypes for *label* registered in
         *lang* (``None`` for a registration without a language), counting
