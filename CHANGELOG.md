@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.38.1a6](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.1a6) (2026-12-03)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a5...0.38.1a6)
+
+**Merged pull requests:**
+
+- refactor: one matcher class per match mode [\#372](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/372) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.38.1a5](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.1a5) (2026-12-02)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a4...0.38.1a5)
