@@ -378,6 +378,7 @@ class RegistrationMixin:
                 {"k": self._prototype_k,
                  "strategy": self._prototype_strategy.value,
                  "max_expansions": MAX_ENTITY_EXPANSIONS,
+                 "literal_lines": "kept",
                  "free_slots": "dropped",
                  "text": "word_sequence"},
                 raw_samples, entity_values, lang=lang,

@@ -95,6 +95,7 @@ def _build_from_skill_dir(
                 model_id, model2vec_version,
                 {"k": k, "strategy": strategy,
                  "max_expansions": MAX_ENTITY_EXPANSIONS,
+                 "literal_lines": "kept",
                  "free_slots": "dropped",
                  "text": "word_sequence"},
                 raw_samples, lang=one_lang,
@@ -183,7 +184,8 @@ def _build_from_dataset(
         cache_key = compute_cache_key(
             model_id, model2vec_version,
             {"k": k, "strategy": strategy,
-             "max_expansions": MAX_ENTITY_EXPANSIONS},
+             "max_expansions": MAX_ENTITY_EXPANSIONS,
+             "literal_lines": "kept"},
             sentences, lang=one_lang,
         )
         store.add(model, str(label), sentences, k=k, cache_key=cache_key,
