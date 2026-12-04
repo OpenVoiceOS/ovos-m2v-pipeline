@@ -9,6 +9,16 @@ from ovos_m2v_pipeline.cache import PrototypeCache
 from ovos_m2v_pipeline.strategies import PrototypeStrategy, select_anchors, score_labels
 from ovos_m2v_pipeline.slots import MAX_ENTITY_EXPANSIONS
 
+def _evenly(indices: List[int], cap: int) -> List[int]:
+    """*indices* reduced to at most *cap* entries, spread evenly."""
+    if len(indices) <= cap:
+        return indices
+    if cap <= 0:
+        return []
+    step = (len(indices) - 1) / max(cap - 1, 1)
+    return [indices[round(j * step)] for j in range(cap)]
+
+
 class PrototypeIntentStore:
     """Mutable store of L2-normalised prototype embeddings per intent label.
 
@@ -431,8 +441,16 @@ class PrototypeIntentStore:
         *,
         cache_key: Optional[str] = None,
         lang: Optional[str] = None,
+        keep: Optional[List[str]] = None,
     ) -> int:
         """Embed *sentences* and add/replace prototypes for *label*.
+
+        ``keep`` lists normalised sentences that survive sampling. It has no
+        effect while *sentences* fit under ``MAX_ENTITY_EXPANSIONS``. Above
+        the cap, the kept sentences (each once, in caller order) are sampled
+        down to the cap first, and the other sentences fill the remaining
+        budget. The result never holds more than ``MAX_ENTITY_EXPANSIONS``
+        sentences.
 
         ``k`` caps how many anchors the subsampling / clustering strategies
         keep; ``None`` (the default) keeps every sample so exact training
@@ -491,13 +509,19 @@ class PrototypeIntentStore:
             # payloads), the store never ingests an unbounded batch — the
             # 2000-cap applied only on one expansion path let a real
             # deployment build a million-prototype store and OOM its cgroup
+            kept_set = set(keep or ())
+            kept_at, seen = [], set()
+            for i, s in enumerate(sentences):
+                if s in kept_set and s not in seen:
+                    seen.add(s)
+                    kept_at.append(i)
+            kept_sel = _evenly(kept_at, MAX_ENTITY_EXPANSIONS)
+            rest_at = [i for i, s in enumerate(sentences) if s not in kept_set]
+            rest_sel = _evenly(rest_at, MAX_ENTITY_EXPANSIONS - len(kept_sel))
             LOG.warning(f"label {label!r}: {len(sentences)} samples exceed "
-                        f"the ingest bound; sampling {MAX_ENTITY_EXPANSIONS} "
-                        f"evenly")
-            step = (len(sentences) - 1) / (MAX_ENTITY_EXPANSIONS - 1)
-            keep = sorted({round(i * step)
-                           for i in range(MAX_ENTITY_EXPANSIONS)})
-            sentences = [sentences[i] for i in keep]
+                        f"the ingest bound; sampling {len(kept_sel) + len(rest_sel)} "
+                        f"({len(kept_sel)} kept)")
+            sentences = [sentences[i] for i in sorted(kept_sel + rest_sel)]
         # Embed every sample first; the strategy decides which / how many
         # to keep as anchors at storage time. Embedding happens outside the
         # lock: it is the expensive step and touches no shared state.

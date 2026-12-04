@@ -13,6 +13,7 @@ from ovos_m2v_pipeline.slots import (
     SLOT_RE as _SLOT_RE,
     MAX_ENTITY_EXPANSIONS,
     drop_free_slots,
+    literal_keep,
 )
 from ovos_m2v_pipeline.intent_files import _parse_intent_file, _raw_intent_lines
 from ovos_m2v_pipeline.matching import _SPECIAL_LABELS, _SPECIAL_LABEL_PIPELINES
@@ -474,6 +475,7 @@ class RegistrationMixin:
         """The expansion and prototype half of ``_handle_register_padatious``."""
         if inline:
             raw_samples: List[str] = list(inline)
+            literals = literal_keep(inline)
             sentences: List[str] = []
             for s in inline:
                 try:
@@ -487,6 +489,7 @@ class RegistrationMixin:
             file_name: str = message.data.get("file_name", "")
             raw_samples = ([strip_type_prefixes(s) for s in _raw_intent_lines(file_name)]
                            if file_name else [])
+            literals = literal_keep(raw_samples)
             sentences = ([strip_type_prefixes(s) for s in _parse_intent_file(file_name, ctx)]
                         if file_name else [])
 
@@ -528,7 +531,7 @@ class RegistrationMixin:
             return
         try:
             n = self._add_prototypes(name, sentences, self._prototype_k, cache_key,
-                                     lang=reg_lang)
+                                     lang=reg_lang, keep=literals)
         except Exception as exc:
             LOG.error(f"Failed to add prototypes for Padatious intent "
                       f"'{name}': {exc}")

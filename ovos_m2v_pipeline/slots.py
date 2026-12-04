@@ -22,6 +22,16 @@ SLOT_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 #: the combination space.
 MAX_ENTITY_EXPANSIONS = 2000
 
+#: Characters that give a template line OVOS-INTENT-1 syntax.
+_TEMPLATE_SYNTAX = frozenset("()[]{}|")
+
+
+def is_literal_line(line: str) -> bool:
+    """True for a non-empty, non-comment template line without template
+    syntax. Its only expansion is its stripped text."""
+    text = line.strip()
+    return bool(text) and not text.startswith("#") and _TEMPLATE_SYNTAX.isdisjoint(text)
+
 #: ``(template, total_combinations)`` pairs recorded by :func:`expand_entities`
 #: with ``record_oversample=True`` since the last :func:`reset_oversample_stats`
 #: call. A bulk caller that fills thousands of templates from large entity sets
@@ -148,3 +158,10 @@ def drop_free_slots(samples: Iterable[str]) -> List[str]:
         if text:
             out.append(text)
     return out
+
+
+def literal_keep(samples: Iterable[str]) -> List[str]:
+    """The prototype text of each literal line in *samples*, as
+    :func:`drop_free_slots` stores it. The store keeps these sentences
+    when a registration exceeds ``MAX_ENTITY_EXPANSIONS``."""
+    return drop_free_slots(s for s in samples if is_literal_line(s))

@@ -18,6 +18,7 @@ from ovos_m2v_pipeline.slots import (
     SLOT_RE as _SLOT_RE,
     MAX_ENTITY_EXPANSIONS,
     drop_free_slots,
+    literal_keep,
     word_sequence as _word_sequence,
     expand_entities,
 )
@@ -235,6 +236,11 @@ class Intent4Mixin:
         if not expanded:  # zero non-empty expansions -> malformed (§6.3)
             self._intent4_warn(topic, message, "samples expand to zero non-empty templates")
             raise _RegistrationRejected()
+        # The loop stops at the cap, so a literal line after that point is
+        # missing from `expanded`. Append it, so keep can pin it.
+        literals = literal_keep(samples)
+        present = set(expanded)
+        sentences = expanded + [s for s in dict.fromkeys(literals) if s not in present]
         # entity values referenced by this template's slots: part of the
         # cache key because they feed `_expand_entities` above.
         # compute_cache_key() sorts them before hashing, so the key does not
@@ -252,8 +258,8 @@ class Intent4Mixin:
             LOG.debug(f"prototype '{label}': using prebuilt centroids, "
                       f"encoder not called")
             return
-        n = self._add_prototypes(label, expanded, self._prototype_k, cache_key,
-                                 lang=reg_lang)
+        n = self._add_prototypes(label, sentences, self._prototype_k, cache_key,
+                                 lang=reg_lang, keep=literals)
         self.intents.add(label)
         self._store_context_gate(label, message)
         LOG.debug(f"Prototype store: added {n} prototype(s) for INTENT-4 template '{label}'")

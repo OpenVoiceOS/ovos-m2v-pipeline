@@ -60,7 +60,7 @@ def _build_from_skill_dir(
 
     from ovos_m2v_pipeline import PrototypeIntentStore, MAX_ENTITY_EXPANSIONS
     from ovos_m2v_pipeline.intent_files import _parse_intent_file, _raw_intent_lines
-    from ovos_m2v_pipeline.slots import drop_free_slots
+    from ovos_m2v_pipeline.slots import drop_free_slots, literal_keep
     from ovos_m2v_pipeline.cache import compute_cache_key
     from ovos_m2v_pipeline.strategies import PrototypeStrategy
 
@@ -99,8 +99,9 @@ def _build_from_skill_dir(
                  "text": "word_sequence"},
                 raw_samples, lang=one_lang,
             )
+            literals = literal_keep(raw_samples)
             store.add(model, label, sentences, k=k, cache_key=cache_key,
-                      lang=one_lang)
+                      lang=one_lang, keep=literals)
             cache_keys[label] = cache_key
     return store, model_id, model2vec_version, cache_keys
 

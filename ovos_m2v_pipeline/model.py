@@ -614,22 +614,23 @@ class ModelMixin:
         (see ``_load_model_now``); each entry is encoded exactly once.
         """
         pending, self._pending_additions = self._pending_additions, []
-        for label, sentences, k, cache_key, lang in pending:
+        for label, sentences, k, cache_key, lang, keep in pending:
             try:
                 self.prototype_store.add(self.model, label, sentences, k=k,
-                                         cache_key=cache_key, lang=lang)
+                                         cache_key=cache_key, lang=lang, keep=keep)
             except Exception as exc:
                 LOG.error(f"deferred prototype add failed for '{label}': {exc}")
 
     def _add_prototypes(self, label: str, sentences: List[str],
                         k: Optional[int], cache_key: Optional[str],
-                        lang: Optional[str] = None) -> int:
+                        lang: Optional[str] = None,
+                        keep: Optional[List[str]] = None) -> int:
         """Encode *sentences* now if the model is loaded, otherwise buffer
         the raw registration for ``_flush_pending_additions`` to encode once
         the deferred load completes."""
         with self._model_lock:
             if self.model is None:
-                self._pending_additions.append((label, list(sentences), k, cache_key, lang))
+                self._pending_additions.append((label, list(sentences), k, cache_key, lang, keep))
                 return len(sentences)
             return self.prototype_store.add(self.model, label, sentences, k=k,
-                                            cache_key=cache_key, lang=lang)
+                                            cache_key=cache_key, lang=lang, keep=keep)
