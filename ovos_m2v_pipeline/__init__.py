@@ -222,10 +222,10 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
         self._model_load_failures: int = 0
         self._model_load_retry_at: Optional[float] = None
         #: registrations that arrived before the model finished loading:
-        #: (label, sentences, k, cache_key, lang) tuples, encoded exactly
+        #: (label, sentences, k, cache_key, lang, keep) tuples, encoded exactly
         #: once by `_flush_pending_additions` when the deferred load
         #: completes.
-        self._pending_additions: List[Tuple[str, List[str], Optional[int], Optional[str], Optional[str]]] = []
+        self._pending_additions: List[Tuple[str, List[str], Optional[int], Optional[str], Optional[str], Optional[List[str]]]] = []
         # The content of the last registration applied per (label, lang), so
         # the second copy of a dual-emitted intent (ovos-workshop sends every
         # intent on the legacy topic and on OVOS-INTENT-4 with the same

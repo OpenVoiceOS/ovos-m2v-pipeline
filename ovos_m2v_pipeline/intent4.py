@@ -18,6 +18,7 @@ from ovos_m2v_pipeline.slots import (
     SLOT_RE as _SLOT_RE,
     MAX_ENTITY_EXPANSIONS,
     drop_free_slots,
+    is_literal_line,
     word_sequence as _word_sequence,
     expand_entities,
 )
@@ -212,8 +213,12 @@ class Intent4Mixin:
         # and the store keeps no link back to `self.entities` to re-embed
         # from later, so this is a one-shot fill just like the legacy-wire
         # path (neither re-expands on a later `ovos.entity.register`).
+        # Literal lines are collected before the loop: its cap ends the loop
+        # early, and a literal line past that point must still be stored.
+        literals = [s.strip() for s in samples if is_literal_line(s)]
+        templates = [s for s in samples if not is_literal_line(s)]
         expanded: List[str] = []
-        for s in self._expand_entities(list(samples), skill_id, reg_lang):
+        for s in self._expand_entities(templates, skill_id, reg_lang):
             if len(expanded) >= MAX_ENTITY_EXPANSIONS:
                 break
             try:
@@ -232,7 +237,7 @@ class Intent4Mixin:
             else:
                 expanded.extend(produced)
         expanded = drop_free_slots(expanded)
-        if not expanded:  # zero non-empty expansions -> malformed (§6.3)
+        if not (expanded or literals):  # zero non-empty expansions -> malformed (§6.3)
             self._intent4_warn(topic, message, "samples expand to zero non-empty templates")
             raise _RegistrationRejected()
         # entity values referenced by this template's slots: part of the
@@ -252,8 +257,8 @@ class Intent4Mixin:
             LOG.debug(f"prototype '{label}': using prebuilt centroids, "
                       f"encoder not called")
             return
-        n = self._add_prototypes(label, expanded, self._prototype_k, cache_key,
-                                 lang=reg_lang)
+        n = self._add_prototypes(label, literals + expanded, self._prototype_k, cache_key,
+                                 lang=reg_lang, keep=literals)
         self.intents.add(label)
         self._store_context_gate(label, message)
         LOG.debug(f"Prototype store: added {n} prototype(s) for INTENT-4 template '{label}'")

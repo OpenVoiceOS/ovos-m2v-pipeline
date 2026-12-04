@@ -431,8 +431,14 @@ class PrototypeIntentStore:
         *,
         cache_key: Optional[str] = None,
         lang: Optional[str] = None,
+        keep: Optional[List[str]] = None,
     ) -> int:
         """Embed *sentences* and add/replace prototypes for *label*.
+
+        ``keep`` lists sentences that are always stored, each once, and never
+        sampled out. The cap and the sampling apply to the other sentences
+        only, with a budget of ``MAX_ENTITY_EXPANSIONS`` minus the number of
+        kept sentences.
 
         ``k`` caps how many anchors the subsampling / clustering strategies
         keep; ``None`` (the default) keeps every sample so exact training
@@ -485,19 +491,40 @@ class PrototypeIntentStore:
             if cached is not None:
                 embeddings, _labels = cached
                 return self._add_anchors(internal_label, embeddings)
-        if len(sentences) > MAX_ENTITY_EXPANSIONS:
+        pinned = list(dict.fromkeys(keep or ()))
+        if len(pinned) > MAX_ENTITY_EXPANSIONS:
+            LOG.warning(f"label {label!r}: {len(pinned)} literal samples exceed "
+                        f"the ingest bound; keeping all of them")
+        if pinned or len(sentences) > MAX_ENTITY_EXPANSIONS:
             # single choke point: whatever path materialized the samples
             # (entity slot-filling, padatious template expansion, inline
             # payloads), the store never ingests an unbounded batch — the
             # 2000-cap applied only on one expansion path let a real
             # deployment build a million-prototype store and OOM its cgroup
-            LOG.warning(f"label {label!r}: {len(sentences)} samples exceed "
-                        f"the ingest bound; sampling {MAX_ENTITY_EXPANSIONS} "
-                        f"evenly")
-            step = (len(sentences) - 1) / (MAX_ENTITY_EXPANSIONS - 1)
-            keep = sorted({round(i * step)
-                           for i in range(MAX_ENTITY_EXPANSIONS)})
-            sentences = [sentences[i] for i in keep]
+            pinned_set = set(pinned)
+            rest_at = [i for i, s in enumerate(sentences) if s not in pinned_set]
+            budget = max(0, MAX_ENTITY_EXPANSIONS - len(pinned))
+            if len(rest_at) > budget:
+                LOG.warning(f"label {label!r}: {len(rest_at)} samples exceed "
+                            f"the ingest bound; sampling {budget} evenly")
+                if budget == 0:
+                    picked = set()
+                else:
+                    step = (len(rest_at) - 1) / max(budget - 1, 1)
+                    picked = {rest_at[round(i * step)] for i in range(budget)}
+            else:
+                picked = set(rest_at)
+            # Keep the caller's order: kept sentences stay where they were.
+            emitted = set()
+            ordered = []
+            for i, s in enumerate(sentences):
+                if s in pinned_set:
+                    if s not in emitted:
+                        emitted.add(s)
+                        ordered.append(s)
+                elif i in picked:
+                    ordered.append(s)
+            sentences = ordered + [s for s in pinned if s not in emitted]
         # Embed every sample first; the strategy decides which / how many
         # to keep as anchors at storage time. Embedding happens outside the
         # lock: it is the expensive step and touches no shared state.
