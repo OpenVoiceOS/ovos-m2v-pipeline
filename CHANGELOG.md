@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.38.2a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.2a1) (2026-12-04)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a6...0.38.2a1)
+
+**Merged pull requests:**
+
+- fix: keep literal template lines past the expansion cap [\#374](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/374) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.38.1a6](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.1a6) (2026-12-03)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a5...0.38.1a6)
