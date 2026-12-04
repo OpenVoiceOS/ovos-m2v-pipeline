@@ -132,3 +132,24 @@ class TestUnderCapKeepIsInert(unittest.TestCase):
             results.append((n, list(model.encode.call_args[0][0])))
         self.assertEqual(results[0], results[1])
         self.assertEqual(results[0][1], sentences)
+
+
+class TestPrebuiltBuildFromSkillDir(unittest.TestCase):
+    def test_literal_lines_survive_sampling(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from ovos_m2v_pipeline.cli import _build_from_skill_dir
+        encoded = []
+        model = MagicMock()
+        model.encode.side_effect = lambda sents, **kw: (
+            encoded.extend(sents), np.ones((len(sents), 4), dtype=np.float32))[1]
+        with tempfile.TemporaryDirectory() as skill_dir:
+            locale = Path(skill_dir, "locale", "en-US")
+            locale.mkdir(parents=True)
+            (locale / f"{INTENT}.intent").write_text("\n".join(SAMPLES) + "\n")
+            with patch("model2vec.StaticModel.from_pretrained", return_value=model):
+                _build_from_skill_dir(Path(skill_dir), SKILL, "some/model", None,
+                                      None, "max_over_all")
+        for line in LITERALS:
+            self.assertEqual(encoded.count(line), 1, f"{line!r} stored {encoded.count(line)} times")
+        self.assertLessEqual(len(encoded), MAX_ENTITY_EXPANSIONS)
