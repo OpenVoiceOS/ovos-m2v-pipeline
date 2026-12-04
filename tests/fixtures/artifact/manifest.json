@@ -1,0 +1,60 @@
+{
+  "cache_keys": {},
+  "created": "2026-12-02T21:22:58Z",
+  "embedding_dim": 64,
+  "format_version": 1,
+  "labels": [
+    "alarm.set",
+    "joke.tell",
+    "lights.off",
+    "lights.on",
+    "music.play",
+    "time.ask",
+    "timer.set",
+    "weather.query"
+  ],
+  "languages": {
+    "alarm.set": [
+      "en-US",
+      "es-ES",
+      "pt-PT"
+    ],
+    "joke.tell": [
+      "en-US",
+      "es-ES"
+    ],
+    "lights.off": [
+      "en-US",
+      "es-ES"
+    ],
+    "lights.on": [
+      "en-US",
+      "pt-PT"
+    ],
+    "music.play": [
+      "en-US",
+      "pt-PT"
+    ],
+    "time.ask": [
+      "en-US",
+      "es-ES",
+      "pt-PT"
+    ],
+    "timer.set": [
+      "en-US",
+      "es-ES",
+      "pt-PT"
+    ],
+    "weather.query": [
+      "en-US",
+      "es-ES",
+      "pt-PT"
+    ]
+  },
+  "model2vec_version": "0.0.0",
+  "model_id": "fixture-encoder",
+  "plugin_version": "",
+  "prototype_strategy": "max_over_all",
+  "prototype_tau": 0.1,
+  "prototype_top_k": 3
+}
