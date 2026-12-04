@@ -13,7 +13,7 @@ from ovos_m2v_pipeline.slots import (
     SLOT_RE as _SLOT_RE,
     MAX_ENTITY_EXPANSIONS,
     drop_free_slots,
-    is_literal_line,
+    literal_keep,
 )
 from ovos_m2v_pipeline.intent_files import _parse_intent_file, _raw_intent_lines
 from ovos_m2v_pipeline.matching import _SPECIAL_LABELS, _SPECIAL_LABEL_PIPELINES
@@ -378,7 +378,6 @@ class RegistrationMixin:
                 {"k": self._prototype_k,
                  "strategy": self._prototype_strategy.value,
                  "max_expansions": MAX_ENTITY_EXPANSIONS,
-                 "literal_lines": "kept",
                  "free_slots": "dropped",
                  "text": "word_sequence"},
                 raw_samples, entity_values, lang=lang,
@@ -476,7 +475,7 @@ class RegistrationMixin:
         """The expansion and prototype half of ``_handle_register_padatious``."""
         if inline:
             raw_samples: List[str] = list(inline)
-            literals = [s.strip() for s in inline if is_literal_line(s)]
+            literals = literal_keep(inline)
             sentences: List[str] = []
             for s in inline:
                 try:
@@ -488,9 +487,9 @@ class RegistrationMixin:
                     sentences.extend(produced)
         else:
             file_name: str = message.data.get("file_name", "")
-            raw_lines = _raw_intent_lines(file_name) if file_name else []
-            raw_samples = [strip_type_prefixes(s) for s in raw_lines]
-            literals = [strip_type_prefixes(s) for s in raw_lines if is_literal_line(s)]
+            raw_samples = ([strip_type_prefixes(s) for s in _raw_intent_lines(file_name)]
+                           if file_name else [])
+            literals = literal_keep(raw_samples)
             sentences = ([strip_type_prefixes(s) for s in _parse_intent_file(file_name, ctx)]
                         if file_name else [])
 

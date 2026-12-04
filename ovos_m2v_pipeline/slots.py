@@ -158,3 +158,10 @@ def drop_free_slots(samples: Iterable[str]) -> List[str]:
         if text:
             out.append(text)
     return out
+
+
+def literal_keep(samples: Iterable[str]) -> List[str]:
+    """The prototype text of each literal line in *samples*, as
+    :func:`drop_free_slots` stores it. The store keeps these sentences
+    when a registration exceeds ``MAX_ENTITY_EXPANSIONS``."""
+    return drop_free_slots(s for s in samples if is_literal_line(s))
