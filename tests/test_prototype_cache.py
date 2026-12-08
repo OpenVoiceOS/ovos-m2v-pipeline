@@ -192,6 +192,77 @@ class TestPrototypeCacheCorruption(unittest.TestCase):
             self.assertTrue(warn.called)
             self.assertEqual(len(p2.prototype_store), 1)
 
+    def test_torn_zip_entry_is_a_miss(self):
+        """A zip cut mid-write (zip magic, no central directory) is re-encoded, not raised."""
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = _make_pipeline(tmp)
+            _register(p1, ["turn on the lights"])
+            entry = next(Path(tmp).glob("**/*.npz"))
+            data = entry.read_bytes()
+            self.assertTrue(data.startswith(b"PK"))
+            entry.write_bytes(data[: len(data) // 2])
+
+            p2 = _make_pipeline(tmp)
+            with patch("ovos_m2v_pipeline.cache.LOG.warning") as warn:
+                _register(p2, ["turn on the lights"])
+            p2.model.encode.assert_called_once()
+            self.assertTrue(warn.called)
+            self.assertEqual(len(p2.prototype_store), 1)
+
+    def test_failed_write_keeps_the_previous_entry_and_leaves_no_temporary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = PrototypeCache(tmp)
+            embeddings = np.ones((2, 4), dtype=np.float32)
+            labels = np.array(["a", "b"])
+            cache.save("skill.test:intent", "key-1", embeddings, labels, lang="en-US")
+            entry = next(Path(tmp).glob("**/*.npz"))
+            before = entry.read_bytes()
+
+            def torn_write(target, **arrays):
+                target.write(b"PK\x03\x04 half a zip")
+                raise OSError("disk full")
+
+            with patch("ovos_m2v_pipeline.cache.np.savez", side_effect=torn_write):
+                cache.save("skill.test:intent", "key-2", embeddings, labels, lang="en-US")
+
+            self.assertEqual(entry.read_bytes(), before)
+            self.assertEqual(sorted(p.name for p in entry.parent.iterdir()), [entry.name])
+            loaded = cache.load("skill.test:intent", "key-1", lang="en-US")
+            self.assertIsNotNone(loaded)
+            np.testing.assert_array_equal(loaded[0], embeddings)
+
+    def test_readers_never_see_a_partial_entry_while_it_is_rewritten(self):
+        """The dual registration writes and reads one label at once."""
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = PrototypeCache(tmp)
+            labels = np.array([f"line {i}" for i in range(400)])
+            embeddings = np.random.rand(400, 64).astype(np.float32)
+            cache.save("skill.test:intent", "key", embeddings, labels, lang="en-US")
+            stop = threading.Event()
+            errors = []
+
+            def write():
+                while not stop.is_set():
+                    cache.save("skill.test:intent", "key", embeddings, labels, lang="en-US")
+
+            writer = threading.Thread(target=write)
+            writer.start()
+            try:
+                with patch("ovos_m2v_pipeline.cache.LOG.warning") as warn:
+                    for _ in range(200):
+                        try:
+                            if cache.load("skill.test:intent", "key", lang="en-US") is None:
+                                errors.append("miss")
+                        except Exception as error:  # the bug: BadZipFile escaped
+                            errors.append(repr(error))
+            finally:
+                stop.set()
+                writer.join()
+            self.assertEqual(errors, [])
+            self.assertFalse(warn.called)
+
 
 class TestPrototypeCacheKeyDeterminism(unittest.TestCase):
     def test_key_stable_across_entity_set_iteration_order(self):

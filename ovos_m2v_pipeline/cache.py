@@ -27,8 +27,11 @@ All reads/writes are local disk only; this module never touches the network.
 """
 import hashlib
 import json
+import os
 import re
 import shutil
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -168,7 +171,7 @@ class PrototypeCache:
                 return None
             embeddings = data["embeddings"].astype(np.float32)
             labels = data["labels"]
-        except (OSError, ValueError, KeyError, EOFError) as exc:
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as exc:
             LOG.warning(
                 f"prototype cache: unreadable entry for {label!r}, "
                 f"re-encoding ({exc})"
@@ -193,17 +196,30 @@ class PrototypeCache:
         swallowed: the cache is a fast path, not a requirement for the
         registration to have succeeded.
         """
+        temporary = None
         try:
             path = self._path(label, lang)
             path.parent.mkdir(parents=True, exist_ok=True)
-            np.savez(
-                path,
-                key=np.array(key),
-                embeddings=embeddings,
-                labels=labels.astype(str),
-            )
+            # written beside the entry and renamed over it: a reader (the same
+            # label registered twice at once, on the legacy and the
+            # OVOS-INTENT-4 topic) or a restart never sees a half-written zip
+            handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.",
+                                            suffix=".tmp")
+            temporary = Path(name)
+            with os.fdopen(handle, "wb") as stream:
+                np.savez(
+                    stream,
+                    key=np.array(key),
+                    embeddings=embeddings,
+                    labels=labels.astype(str),
+                )
+            os.replace(temporary, path)
+            temporary = None
         except OSError as exc:
             LOG.warning(f"prototype cache: failed to persist entry for {label!r}: {exc}")
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def remove(self, label: str, lang: Optional[str] = None) -> None:
         """Delete the cached entry for *label*, if any.
