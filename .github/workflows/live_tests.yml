@@ -70,7 +70,7 @@ jobs:
         # A fork PR's token is read-only and cannot comment; its report goes
         # to the job summary instead.
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: marocchino/sticky-pull-request-comment@v3.0.5
+        uses: marocchino/sticky-pull-request-comment@v4.0.0
         with:
           header: live-fixture-test
           message: ${{ steps.report.outputs.body }}
