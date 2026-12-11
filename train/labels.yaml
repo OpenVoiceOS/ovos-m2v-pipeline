@@ -377,6 +377,42 @@ removed:
     handle_temperature answers both kinds of question, and the gold rows carry the
     temperature label
   merged_into: ovos-skill-weather.openvoiceos:temperature
+- label: ovos-skill-date-time.openvoiceos:weekday_matches_date
+  reason: ovos-skill-date-time#476 (24484ef) merged the weekday intents into weekday_for_date in every locale and deleted weekday_matches_date.intent
+  merged_into: ovos-skill-date-time.openvoiceos:weekday_for_date
+- label: ovos-skill-date-time.openvoiceos:what_weekday_is_it
+  reason: ovos-skill-date-time#476 (24484ef) merged the weekday intents into weekday_for_date in every locale and deleted what_weekday_is_it.intent
+  merged_into: ovos-skill-date-time.openvoiceos:weekday_for_date
+- label: ovos-skill-hello-world.openvoiceos:hello_world_intent
+  reason: ovos-skill-hello-world#167 (b03406f) merged hello_world_intent into greetings in every locale
+  merged_into: ovos-skill-hello-world.openvoiceos:greetings
+- label: ovos-skill-icanhazdadjokes.openvoiceos:search_joke
+  reason: ovos-skill-icanhazdadjokes#186 (a9c5ac9) merged search_joke into joke in every locale
+  merged_into: ovos-skill-icanhazdadjokes.openvoiceos:joke
+- label: ovos-skill-number-facts.openvoiceos:date_trivia
+  reason: ovos-skill-number-facts#136 (c814425) dropped date and year trivia and deleted date_trivia.intent in every locale; ovos-skill-days-in-history answers date questions
+  merged_into: null
+- label: ovos-skill-number-facts.openvoiceos:year_trivia
+  reason: ovos-skill-number-facts#136 (c814425) dropped date and year trivia and deleted year_trivia.intent in every locale; ovos-skill-days-in-history#154 (3133b8ec) answers year questions under year_in_history
+  merged_into: null
+- label: skill-easter-eggs.openvoiceos:languages_you_speak_intent
+  reason: ovos-skill-easter-eggs#134 (8e43b3c) removed the languages easter egg and deleted languages_you_speak_intent.intent in every locale; ovos-skill-diagnostics answers the question
+  merged_into: null
+- label: skill-musicassistant.oscillatelabsllc:play_album
+  reason: "skill-musicassistant ede8218 (feat!: one play intent) replaced the per-kind play intents with one play.intent and deleted play_album.intent"
+  merged_into: skill-musicassistant.oscillatelabsllc:play
+- label: skill-musicassistant.oscillatelabsllc:play_artist
+  reason: "skill-musicassistant ede8218 (feat!: one play intent) replaced the per-kind play intents with one play.intent and deleted play_artist.intent"
+  merged_into: skill-musicassistant.oscillatelabsllc:play
+- label: skill-musicassistant.oscillatelabsllc:play_playlist
+  reason: "skill-musicassistant ede8218 (feat!: one play intent) replaced the per-kind play intents with one play.intent and deleted play_playlist.intent"
+  merged_into: skill-musicassistant.oscillatelabsllc:play
+- label: skill-musicassistant.oscillatelabsllc:play_radio
+  reason: "skill-musicassistant ede8218 (feat!: one play intent) replaced the per-kind play intents with one play.intent and deleted play_radio.intent"
+  merged_into: skill-musicassistant.oscillatelabsllc:play
+- label: skill-musicassistant.oscillatelabsllc:play_track
+  reason: "skill-musicassistant ede8218 (feat!: one play intent) replaced the per-kind play intents with one play.intent and deleted play_track.intent"
+  merged_into: skill-musicassistant.oscillatelabsllc:play
 added:
 - label: ovos-skill-cmd.openvoiceos:run_script_command
   reason: ovos-skill-cmd#94 renamed ovos-skill-cmd.openvoiceos:RunScriptCommandIntent
@@ -414,3 +450,41 @@ added:
 - label: ovos-skill-volume.openvoiceos:volume_unmute
   reason: ovos-skill-volume#165 renamed ovos-skill-volume.openvoiceos:volume.unmute
     to this compliant base name. The phrasings are the same ones under a new label
+- label: ovos-skill-date-time.openvoiceos:ambiguous_locations
+  reason: ovos-skill-date-time#488 (d1ff4de) ships this phrase store as an unregistered .intent file, not a .list; the skill registers no handler for it
+- label: ovos-skill-date-time.openvoiceos:current_weekend_phrases
+  reason: ovos-skill-date-time#488 (d1ff4de) ships this phrase store as an unregistered .intent file, not a .list; the skill registers no handler for it
+- label: ovos-skill-date-time.openvoiceos:non_location_phrases
+  reason: ovos-skill-date-time#488 (d1ff4de) ships this phrase store as an unregistered .intent file, not a .list; the skill registers no handler for it
+- label: ovos-skill-date-time.openvoiceos:weekday_question_phrases
+  reason: ovos-skill-date-time#488 (d1ff4de) ships this phrase store as an unregistered .intent file, not a .list; the skill registers no handler for it
+- label: ovos-skill-days-in-history.openvoiceos:year_in_history
+  reason: ovos-skill-days-in-history#154 (3133b8ec) added year_in_history.intent so the skill answers year questions
+- label: ovos-skill-laugh.openvoiceos:stop_laughing
+  reason: ovos-skill-laugh (5d9d032) migrated the StopLaughing Adapt intent to stop_laughing.intent
+- label: ovos-skill-pokepedia.openvoiceos:get_pokemon_evolution
+  reason: ovos-skill-pokepedia#76 (5ef32fe) added the GetPokemonEvolution intent
+- label: ovos-skill-wordnet.openvoiceos:query_templates
+  reason: ovos-skill-wordnet#162 (a76461b) ships the query templates as a spec .intent file, not a .list; the skill registers no handler for it
+- label: skill-musicassistant.oscillatelabsllc:add_to_playlist
+  reason: skill-musicassistant 9f32262 (playlists by voice) added add_to_playlist.intent
+- label: skill-musicassistant.oscillatelabsllc:create_playlist
+  reason: skill-musicassistant 9f32262 (playlists by voice) added create_playlist.intent
+- label: skill-musicassistant.oscillatelabsllc:like
+  reason: skill-musicassistant cff457f (now-playing and like) added like.intent
+- label: skill-musicassistant.oscillatelabsllc:list_playlists
+  reason: skill-musicassistant 9f32262 (playlists by voice) added list_playlists.intent
+- label: skill-musicassistant.oscillatelabsllc:now_playing
+  reason: skill-musicassistant cff457f (now-playing and like) added now_playing.intent
+- label: skill-musicassistant.oscillatelabsllc:play
+  reason: skill-musicassistant ede8218 (one play intent) added play.intent
+- label: skill-musicassistant.oscillatelabsllc:playlist_contents
+  reason: skill-musicassistant 9f32262 (playlists by voice) added playlist_contents.intent
+- label: skill-musicassistant.oscillatelabsllc:remove_from_playlist
+  reason: skill-musicassistant 9f32262 (playlists by voice) added remove_from_playlist.intent
+- label: skill-musicassistant.oscillatelabsllc:repeat
+  reason: skill-musicassistant 2bbe3a1 (shuffle and repeat by voice) added repeat.intent
+- label: skill-musicassistant.oscillatelabsllc:save_queue
+  reason: skill-musicassistant 9f32262 (playlists by voice) added save_queue.intent
+- label: skill-musicassistant.oscillatelabsllc:shuffle
+  reason: skill-musicassistant 2bbe3a1 (shuffle and repeat by voice) added shuffle.intent
