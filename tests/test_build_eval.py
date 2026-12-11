@@ -36,6 +36,7 @@ def _workspace(tmp_path):
     ws = tmp_path / "ws"
     _repo(ws / "ovos" / "ovos-skill-demo", {
         "setup.py": SETUP,
+        "ovos_skill_demo/locale/en-US/hello.intent": "hello there\n",
         "test/end2end/golden_utterances.jsonl": "\n".join([
             json.dumps({"utterance": "hello there", "intent_label": "hello.intent"}),
             json.dumps({"utterance": "hello there", "intent_label": "hello.intent"}),
@@ -133,3 +134,32 @@ def test_the_gate_is_the_census_module(monkeypatch, tmp_path):
     build_eval.main(["--sources", str(sources), "--out", str(tmp_path / "eval"),
                      "--train", str(train)])
     assert called["args"][0] == train
+
+
+def test_gold_rows_of_a_skill_with_no_intent_file_are_counted_and_not_scored(tmp_path):
+    """A fallback skill ships .voc and .dialog only; its gold rows name a
+    dialog branch, so the eval side drops them under their own census reason."""
+    sources = _workspace(tmp_path)
+    ws = tmp_path / "ws"
+    _repo(ws / "ovos" / "ovos-skill-fb", {
+        "setup.py": SETUP.replace("demo", "fb"),
+        "ovos_skill_fb/locale/en-US/question.voc": "what is\n",
+        "test/end2end/golden_utterances.jsonl": "\n".join([
+            json.dumps({"utterance": "what is love", "intent_label": "question"}),
+            json.dumps({"utterance": "who is bob", "intent_label": "who_is"}),
+        ]) + "\n",
+    })
+    cfg = yaml.safe_load(sources.read_text())
+    cfg["skill_refs"]["repos"].append("ovos/ovos-skill-fb")
+    sources.write_text(yaml.safe_dump(cfg))
+    out = tmp_path / "eval"
+    train = tmp_path / "train.jsonl"
+    train.write_text(json.dumps({"label": "ovos-skill-demo.openvoiceos:hello",
+                                 "lang": "en-US", "utterance": "hi"}) + "\n")
+    assert build_eval.main(["--sources", str(sources), "--out", str(out),
+                            "--train", str(train)]) == 0
+    census = json.loads((out / "census.json").read_text())
+    assert census["ovos-skill-fb"]["en-US"] == {"in": 2, "out": 0, "no_intent_resource": 2}
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["test_rows"] == 3
+    assert manifest["stats"]["gold_rows_from_a_skill_with_no_intent_resource"] == 2
