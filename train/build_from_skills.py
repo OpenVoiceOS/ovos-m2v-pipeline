@@ -249,6 +249,13 @@ def normalize_lang(tag: str) -> str:
     return "-".join(out)
 
 
+def skill_ships_intents(repo: Path, rev: str, repo_name: str) -> bool:
+    """True when the skill ships at least one `.intent` template: the test
+    that decides whether its gold rows can name an intent."""
+    templates, _, _ = read_skill(repo, rev, repo_name, collections.Counter(), set())
+    return bool(templates)
+
+
 def read_skill(repo: Path, rev: str, repo_name: str, stats: collections.Counter,
                violations: set, dropped_templates: list = None):
     """Templates, hints and keywords a skill ships, per language."""
