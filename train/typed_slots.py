@@ -9,8 +9,9 @@ brace.
 The parsers are the source of truth, one per type, the same libraries the
 runtime transformer uses:
 
-* number, `ovos_number_parser.pronounce_number`
-* date and duration, `ovos_date_parser`
+* number, `numtag.spell`
+* date, `chronologia.spoken`, and `ovos_date_parser` for a language that chronologia does not write
+* duration, `ovos_date_parser`
 * color, `ovos_color_parser`
 * language, `ovos_lang_parser.pronounce_lang`
 
@@ -113,7 +114,7 @@ def _numbers(lang: str) -> List[str]:
     """Both surfaces of each anchor: the digits, then the language's words.
 
     The digits are language-neutral and are emitted for every language, so a
-    language whose wordlist `ovos_number_parser` lacks still gets numeric
+    language whose wordlist `numtag` lacks still gets numeric
     rows instead of none. The word form is still that language's own: a
     German row does not say "forty two". The parser package itself is
     required; without it this raises `MissingParser` rather than shipping a
@@ -122,12 +123,12 @@ def _numbers(lang: str) -> List[str]:
     The two surfaces of one anchor sit together, digits first, and `cap_for`
     admits both surfaces of every anchor, so nothing is truncated here.
     """
-    pronounce_number = _require("ovos_number_parser").pronounce_number
+    spell = _require("numtag").spell
     out = []
     for value in _NUMBERS:
         out.append(str(value))
         try:
-            spoken = pronounce_number(value, lang=lang)
+            spoken = spell(str(value), lang, first=True)[0].text
         except Exception:
             continue
         if spoken and "{" not in spoken:
@@ -151,8 +152,8 @@ def _numbers(lang: str) -> List[str]:
 #: sample starts at 2, so both spellings reach the corpus.
 #: The classes follow the CLDR cardinal plural rules for integers.
 #:
-#: The number word comes from `ovos_number_parser` in the noun's gender, with
-#: `gender` naming the parser's gender for each of the table's. `words`
+#: The number word comes from `numtag` in the noun's gender, with
+#: `gender` naming the numtag gender for each of the table's. `words`
 #: overrides the parser where it has no gendered form: French "une heure",
 #: Swedish "en minut". `digits_only` names the classes whose number words
 #: also change with case ("jedną minutę", "in einer Stunde"), which no source
@@ -187,10 +188,10 @@ AGREEMENT = {
         ],
     },
     # Before a noun Spanish shortens "uno" to "un" ("un minuto", "veintiún
-    # minutos"); the parser calls that form neutral.
+    # minutos"); numtag calls that form masculine.
     "es": {
         "values": {"one": (1,), "other": (3, 15, 42)},
-        "gender": {"m": "neutral", "f": "feminine"},
+        "gender": {"m": "masculine", "f": "feminine"},
         "nouns": [
             ("m", {"one": "segundo", "other": "segundos"}),
             ("m", {"one": "minuto", "other": "minutos"}),
@@ -461,13 +462,8 @@ def _number_word(value: int, lang: str, gender: str):
     words = table.get("words", {})
     if (gender, value) in words:
         return words[(gender, value)]
-    number_parser = _require("ovos_number_parser")
-    parser_gender = table.get("gender", {}).get(gender)
-    if parser_gender is None:
-        return number_parser.pronounce_number(value, lang=lang)
-    grammatical = _require("ovos_number_parser.util").GrammaticalGender
-    return number_parser.pronounce_number(value, lang=lang,
-                                          gender=grammatical(parser_gender))
+    return _require("numtag").spell(str(value), lang, first=True,
+                                    gender=table.get("gender", {}).get(gender))[0].text
 
 
 def _agreeing_numbers(lang: str, classes: tuple, gender: str) -> List[str]:
@@ -500,12 +496,22 @@ def _agreeing_numbers(lang: str, classes: tuple, gender: str) -> List[str]:
     return out
 
 
+def _spoken_date(lang: str, anchor: datetime.datetime) -> str:
+    return _require("chronologia.spoken").spoken_date(
+        lang, day=anchor.day, month=anchor.month, year=anchor.year,
+        weekday=anchor.weekday(), standalone=True)
+
+
 def _dates(lang: str) -> List[str]:
-    nice_date = _require("ovos_date_parser").nice_date
+    if _require("chronologia.spoken").writes(lang):
+        write = functools.partial(_spoken_date, lang)
+    else:
+        # TODO chronologia: a writer for the languages it does not write yet
+        write = functools.partial(_require("ovos_date_parser").nice_date, lang=lang)
     out = []
     for anchor in _DATE_ANCHORS:
         try:
-            spoken = nice_date(anchor, lang=lang)
+            spoken = write(anchor)
         except Exception:
             continue
         if spoken:
@@ -514,6 +520,7 @@ def _dates(lang: str) -> List[str]:
 
 
 def _durations(lang: str) -> List[str]:
+    # TODO chronologia spoken_duration
     nice_duration = _require("ovos_date_parser").nice_duration
     out = []
     for seconds in _DURATIONS:

@@ -15,7 +15,7 @@ import pytest
 # Imported, not skipped: a missing parser must fail this file, since every case
 # here would otherwise pass with no row checked.
 import ovos_spec_tools  # noqa: F401
-from ovos_number_parser import pronounce_number
+from numtag import spell
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import build_from_skills as bfs  # noqa: E402
@@ -91,12 +91,11 @@ _OVERRIDES = {"une": 1, "un": 1, "una": 1, "en": 1, "et": 1}
 
 def _numbers_in_rows(lang, noun):
     """The number each row of `za {number:offset} <noun> x` carries."""
-    from ovos_number_parser.util import GrammaticalGender
     words = dict(_OVERRIDES)
     for n in range(0, 100):
-        for gender in GrammaticalGender:
+        for gender in (None, "masculine", "feminine", "neuter"):
             try:
-                words[str(pronounce_number(n, lang=lang, gender=gender))] = n
+                words[spell(str(n), lang, gender=gender, first=True)[0].text] = n
             except Exception:
                 pass
     rows = bfs.fill(f"za {{number:offset}} {noun} x", {}, {},

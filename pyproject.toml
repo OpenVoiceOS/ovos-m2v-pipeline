@@ -49,7 +49,8 @@ dependencies = [
 # set of types from the transformer; the build refuses to run without them.
 corpus = [
     "pyyaml>=5.1",
-    "ovos-number-parser",
+    "numtag>=4.27.0a1",
+    "chronologia>=0.62.19a1",
     "ovos-date-parser",
     "ovos-color-parser",
     "ovos-lang-parser",
