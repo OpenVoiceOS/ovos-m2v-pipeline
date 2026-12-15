@@ -4,7 +4,7 @@ The defect: every generator imported its parser on its first line, and
 `values_for` read the ImportError as "this language has no generator". An
 absent package therefore emptied the type in every language at once, and
 `fill` dropped every sentence carrying that slot. A date-time template that
-yields 1,728 rows with `ovos-number-parser` installed yielded 0 without it,
+yields 1,728 rows with `numtag` installed yielded 0 without it,
 and the build reported success.
 """
 import collections
@@ -23,8 +23,8 @@ import build_from_skills as bfs  # noqa: E402
 import typed_slots as ts  # noqa: E402
 
 PARSER_OF = {
-    "number": "ovos_number_parser",
-    "date": "ovos_date_parser",
+    "number": "numtag",
+    "date": "chronologia.spoken",
     "duration": "ovos_date_parser",
     "color": "ovos_color_parser",
     "language": "ovos_lang_parser",
@@ -64,8 +64,8 @@ def test_fill_does_not_drop_a_typed_template_when_the_parser_is_missing(
                 "(hour|minute)[s] [from now]")
     assert bfs.fill(template, {}, {}, collections.Counter(), "en-US")
     ts.values_for.cache_clear()
-    monkeypatch.setitem(sys.modules, "ovos_number_parser", None)
-    with pytest.raises(RuntimeError, match="ovos_number_parser"):
+    monkeypatch.setitem(sys.modules, "numtag", None)
+    with pytest.raises(RuntimeError, match="numtag"):
         bfs.fill(template, {}, {}, collections.Counter(), "en-US")
 
 

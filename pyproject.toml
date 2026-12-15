@@ -11,7 +11,7 @@ license = { text = "Apache License 2.0" }
 authors = [{ name = "TigreGoticoLda", email = "jarbasai@mailfence.com" }]
 maintainers = [{ name = "OpenVoiceOS" }]
 
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
@@ -49,7 +49,8 @@ dependencies = [
 # set of types from the transformer; the build refuses to run without them.
 corpus = [
     "pyyaml>=5.1",
-    "ovos-number-parser",
+    "numtag>=4.27.0a1",
+    "chronologia>=0.62.19a1",
     "ovos-date-parser",
     "ovos-color-parser",
     "ovos-lang-parser",
