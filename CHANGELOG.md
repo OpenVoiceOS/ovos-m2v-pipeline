@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.38.2a2](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.2a2) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.2a1...0.38.2a2)
+
+**Merged pull requests:**
+
+- fix: a temporary cache file that cannot be removed is logged, not raised [\#377](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/377) ([goldyfruit](https://github.com/goldyfruit))
+- fix: the prototype cache writes whole entries, and a torn one is a miss [\#376](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/376) ([goldyfruit](https://github.com/goldyfruit))
+
 ## [0.38.2a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.2a1) (2026-12-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.1a6...0.38.2a1)
@@ -288,10 +297,6 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.30.2a1...0.31.0a1)
 
-**Merged pull requests:**
-
-- feat\(census\): a gap a pull request or a pushed branch fills is in flight [\#273](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/273) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [0.30.2a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.30.2a1) (2026-10-08)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.30.1a1...0.30.2a1)
@@ -315,10 +320,6 @@
 ## [0.29.7a2](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.29.7a2) (2026-10-04)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.29.7a1...0.29.7a2)
-
-**Merged pull requests:**
-
-- chore\(train\): bump the source pins and skill refs to their current heads [\#272](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/272) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [0.29.7a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.29.7a1) (2026-10-04)
 
@@ -387,10 +388,6 @@
 ## [0.29.0a2](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.29.0a2) (2026-09-26)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.29.0a1...0.29.0a2)
-
-**Merged pull requests:**
-
-- test: a held pin may lag its upstream rename [\#274](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/274) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [0.29.0a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.29.0a1) (2026-09-25)
 
