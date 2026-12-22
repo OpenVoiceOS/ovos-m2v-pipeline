@@ -219,7 +219,13 @@ class PrototypeCache:
             LOG.warning(f"prototype cache: failed to persist entry for {label!r}: {exc}")
         finally:
             if temporary is not None:
-                temporary.unlink(missing_ok=True)
+                # the cache is a fast path: a temporary file that cannot be
+                # removed must not fail the registration either
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError as exc:
+                    LOG.warning(f"prototype cache: failed to remove temporary file "
+                                f"{temporary} for {label!r}: {exc}")
 
     def remove(self, label: str, lang: Optional[str] = None) -> None:
         """Delete the cached entry for *label*, if any.

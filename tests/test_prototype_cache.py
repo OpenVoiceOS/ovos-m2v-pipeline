@@ -231,6 +231,23 @@ class TestPrototypeCacheCorruption(unittest.TestCase):
             self.assertIsNotNone(loaded)
             np.testing.assert_array_equal(loaded[0], embeddings)
 
+    def test_a_temporary_file_that_cannot_be_removed_is_logged_not_raised(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = PrototypeCache(tmp)
+            embeddings = np.ones((2, 4), dtype=np.float32)
+            labels = np.array(["a", "b"])
+
+            def torn_write(target, **arrays):
+                raise OSError("disk full")
+
+            with patch("ovos_m2v_pipeline.cache.np.savez", side_effect=torn_write), \
+                    patch("pathlib.Path.unlink", side_effect=PermissionError("read-only")), \
+                    patch("ovos_m2v_pipeline.cache.LOG.warning") as warn:
+                cache.save("skill.test:intent", "key", embeddings, labels, lang="en-US")
+            messages = [call.args[0] for call in warn.call_args_list]
+            self.assertTrue(any("failed to persist" in m for m in messages))
+            self.assertTrue(any("failed to remove temporary file" in m for m in messages))
+
     def test_readers_never_see_a_partial_entry_while_it_is_rewritten(self):
         """The dual registration writes and reads one label at once."""
         import threading
