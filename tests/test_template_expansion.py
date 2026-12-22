@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 from ovos_bus_client.message import Message
 
-from ovos_m2v_pipeline import _parse_intent_file
+from ovos_m2v_pipeline.intent_files import _parse_intent_file
 
 MALFORMED = ["play {Medien}", "weather in {location", "{first}{second}"]
 VALID = ["play {media}", "(start|begin) {media}", "[UNUSED] noise"]
@@ -34,7 +34,7 @@ def _make_prototype_pipeline():
     fake_m2v = MagicMock()
     fake_m2v.StaticModel.from_pretrained.return_value = mock_embed_model
 
-    with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
          patch("ovos_m2v_pipeline.Configuration", return_value={}), \
          patch.dict(sys.modules, {"model2vec": fake_m2v}):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -96,8 +96,8 @@ class TestRegisterPadatious(unittest.TestCase):
         self.assertIn("test_skill:demo", pipeline.intents)
         pipeline.prototype_store.add.assert_called_once()
         sentences = pipeline.prototype_store.add.call_args[0][2]
-        self.assertIn("play {media}", sentences)
-        self.assertNotIn("play {Medien}", sentences)
+        # the free slot {media} has no entity: only its frame is embedded
+        self.assertEqual(sentences, ["play", "start", "begin", "unused noise", "noise"])
         self.assertEqual(warn.call_count, len(MALFORMED))
         for call in warn.call_args_list:
             log = call[0][0]
@@ -166,8 +166,8 @@ class TestIntent4Registration(unittest.TestCase):
                 self._template_msg(MALFORMED + VALID))
         pipeline.prototype_store.add.assert_called_once()
         expanded = pipeline.prototype_store.add.call_args[0][2]
-        self.assertIn("play {media}", expanded)
-        self.assertNotIn("play {Medien}", expanded)
+        # the free slot {media} has no entity: only its frame is embedded
+        self.assertEqual(expanded, ["play", "start", "begin", "unused noise", "noise"])
         self.assertEqual(warn.call_count, len(MALFORMED))
         for call in warn.call_args_list:
             log = call[0][0]

@@ -32,7 +32,7 @@ def _make_prototype_pipeline(config=None):
     fake_m2v = MagicMock()
     fake_m2v.StaticModel.from_pretrained.return_value = mock_embed_model
 
-    with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
          patch("ovos_m2v_pipeline.Configuration", return_value={}), \
          patch.dict(sys.modules, {"model2vec": fake_m2v}):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -51,7 +51,7 @@ def _make_classifier_pipeline(config=None):
     mock_model.classes_ = np.array([])
     mock_model.predict_proba.return_value = np.array([[]])
 
-    with patch("ovos_m2v_pipeline.StaticModelPipeline") as MockSMP, \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as MockSMP, \
          patch("ovos_m2v_pipeline.Configuration", return_value={}):
         MockSMP.from_pretrained.return_value = mock_model
         from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -275,6 +275,64 @@ class TestIntent4Deregistration(unittest.TestCase):
         self.assertNotIn("music.skill:play_music", p.intents)
         self.assertNotIn("music.skill:play_music", p.prototype_store.unique_labels)
 
+    def _register_lang(self, p, lang, sample, blacklist, required):
+        p._handle_intent4_register_template(Message(
+            SpecMessage.INTENT_REGISTER_TEMPLATE.value,
+            data={"skill_id": "music.skill", "intent_name": "play_music",
+                  "lang": lang, "samples": [sample], "blacklist": [blacklist],
+                  "required_keywords": [required]},
+            context={"skill_id": "music.skill"},
+        ))
+
+    def _deregister(self, p, **lang):
+        p._handle_intent4_deregister_intent(Message(
+            SpecMessage.INTENT_DEREGISTER.value,
+            data={"skill_id": "music.skill", "intent_name": "play_music", **lang},
+            context={"skill_id": "music.skill"},
+        ))
+
+    def test_deregister_one_lang_keeps_the_other(self):
+        """§8.2: the target is the (skill_id, intent_name, lang) triple."""
+        p = _make_prototype_pipeline()
+        self._register_lang(p, "en-US", "play music", "stop", "music")
+        self._register_lang(p, "de-DE", "musik spielen", "halt", "musik")
+        self._deregister(p, lang="en-US")
+        self.assertEqual(p.prototype_store._langs_by_label,
+                         {"music.skill:play_music": {"de-DE"}})
+        self.assertIn("music.skill:play_music", p.intents)
+        self.assertEqual(p.excluded_keywords,
+                         {"music.skill:play_music": {"de-DE": ["halt"]}})
+        self.assertEqual(p.required_keywords,
+                         {"music.skill:play_music": {"de-DE": ["musik"]}})
+
+    def test_deregister_last_lang_removes_label(self):
+        p = _make_prototype_pipeline()
+        self._register_lang(p, "en-US", "play music", "stop", "music")
+        self._deregister(p, lang="en-US")
+        self.assertNotIn("music.skill:play_music", p.intents)
+        self.assertEqual(p.prototype_store.unique_labels.tolist(), [])
+        self.assertEqual(p.excluded_keywords, {})
+        self.assertEqual(p.required_keywords, {})
+
+    def test_deregister_without_lang_removes_every_lang(self):
+        p = _make_prototype_pipeline()
+        self._register_lang(p, "en-US", "play music", "stop", "music")
+        self._register_lang(p, "de-DE", "musik spielen", "halt", "musik")
+        self._deregister(p)
+        self.assertNotIn("music.skill:play_music", p.intents)
+        self.assertEqual(p.prototype_store._langs_by_label, {})
+        self.assertEqual(p.excluded_keywords, {})
+        self.assertEqual(p.required_keywords, {})
+
+    def test_classifier_deregister_one_lang_keeps_the_other(self):
+        p = _make_classifier_pipeline()
+        self._register_lang(p, "en-US", "play music", "stop", "music")
+        self._register_lang(p, "de-DE", "musik spielen", "halt", "musik")
+        self._deregister(p, lang="en-US")
+        self.assertIn("music.skill:play_music", p.intents)
+        self.assertEqual(p.excluded_keywords,
+                         {"music.skill:play_music": {"de-DE": ["halt"]}})
+
     def test_deregister_skill_removes_all(self):
         p = _make_prototype_pipeline()
         self._register(p, intent_name="a")
@@ -414,7 +472,7 @@ class TestIntent4ContextGating(unittest.TestCase):
         p.model.encode.return_value = np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32)
         sess = MagicMock()
         sess.intent_context = intent_context
-        with patch("ovos_m2v_pipeline.SessionManager.get", return_value=sess):
+        with patch("ovos_m2v_pipeline.matching.SessionManager.get", return_value=sess):
             return list(p._match("play music"))
 
     def test_gate_stored_on_register(self):
@@ -505,7 +563,7 @@ class TestContext1SlotFill(unittest.TestCase):
         sess.intent_context = intent_context
         sess.blacklisted_intents = []
         sess.blacklisted_skills = []
-        with patch("ovos_m2v_pipeline.SessionManager.get", return_value=sess):
+        with patch("ovos_m2v_pipeline.matching.SessionManager.get", return_value=sess):
             return p.match_high([utterance], "en-US", Message("recognizer_loop:utterance"))
 
     def test_declared_slot_names_stored_on_register(self):
@@ -625,7 +683,7 @@ class TestIntent4Blacklist(unittest.TestCase):
         p = _make_prototype_pipeline()
         self._register(p, samples=["play music"], blacklist=["trailer"])
         self.assertEqual(p.excluded_keywords["music.skill:play_music"],
-                         ["trailer"])
+                         {"en-US": ["trailer"]})
 
     def test_blacklist_suppresses_match(self):
         p = _make_prototype_pipeline()
@@ -637,6 +695,17 @@ class TestIntent4Blacklist(unittest.TestCase):
         results = list(p._match("play music"))
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0][1], "music.skill:play_music")
+
+    def test_blacklist_phrase_occurs_in_unspaced_text(self):
+        # OVOS-INTENT-2 §4.3: each Han character is a word, so a phrase
+        # occurs inside an unspaced utterance and next to Latin text
+        p = _make_prototype_pipeline()
+        self._register(p, samples=["播放音乐"], blacklist=["预告片", "trailer"],
+                       lang="zh-CN")
+        self._pin_query_vector(p)
+        self.assertEqual(len(list(p._match("播放音乐", lang="zh-CN"))), 1)
+        self.assertEqual(list(p._match("播放预告片的音乐", lang="zh-CN")), [])
+        self.assertEqual(list(p._match("播放trailer音乐", lang="zh-CN")), [])
 
     def test_session_blacklisted_intent_dropped(self):
         p = _make_prototype_pipeline()
@@ -668,6 +737,371 @@ class TestIntent4Blacklist(unittest.TestCase):
         self.assertNotIn("music.skill:play_music", p.excluded_keywords)
 
 
+class TestBlacklistSuppression(unittest.TestCase):
+    """OVOS-INTENT-2 §4.3: "If any phrase from the set occurs in the user's
+    utterance, that intent is suppressed — a hard, score-independent
+    rejection, not a confidence penalty. A `.blacklist` does not affect any
+    other intent."
+
+    Every case runs in both modes and at every confidence tier.
+    """
+
+    MUSIC = "music.skill:play_music"
+    VIDEO = "video.skill:play_video"
+
+    def _register(self, p, label, lang, blacklist=None):
+        skill_id, intent_name = label.split(":")
+        data = {"skill_id": skill_id, "intent_name": intent_name,
+                "lang": lang, "samples": ["play music"]}
+        if blacklist is not None:
+            data["blacklist"] = blacklist
+        p._handle_intent4_register_template(
+            Message(SpecMessage.INTENT_REGISTER_TEMPLATE.value,
+                    data=data, context={"skill_id": skill_id}))
+
+    def _pipelines(self):
+        """A prototype and a classifier pipeline, each scoring MUSIC and VIDEO
+        above every tier threshold for any utterance. The classifier answers
+        its own low tier; the default low tier is a prototype pipeline, which
+        the prototype mode covers."""
+        proto = _make_prototype_pipeline()
+        classifier = _make_classifier_pipeline({"low_tier": "classifier"})
+        classifier.model.classes_ = np.array([self.MUSIC, self.VIDEO])
+        classifier.model.predict_proba.return_value = np.array([[0.95, 0.05]])
+        for p in (proto, classifier):
+            self._register(p, self.MUSIC, "en-US", ["trailer", "music video"])
+            self._register(p, self.MUSIC, "es-ES", ["avance"])
+            self._register(p, self.VIDEO, "en-US")
+            self._register(p, self.VIDEO, "es-ES")
+        # every query embeds onto the stored prototypes: cosine 1.0
+        proto.model.encode.side_effect = None
+        proto.model.encode.return_value = np.array([[1.0, 0.0, 0.0, 0.0]],
+                                                   dtype=np.float32)
+        return {"prototype": proto, "classifier": classifier}
+
+    def _tiers(self, p, utterance, lang):
+        """The label each tier answers with, or None."""
+        msg = Message("recognizer_loop:utterance",
+                      {"utterances": [utterance], "lang": lang})
+        out = {}
+        for tier in ("high", "medium", "low"):
+            match = getattr(p, f"match_{tier}")([utterance], lang, msg)
+            out[tier] = match.match_type if match else None
+        return out
+
+    def _candidates(self, p, utterance, lang):
+        return [label for _, label, _, _ in p._match(utterance, None, lang)]
+
+    def test_phrase_suppresses_the_intent_at_every_tier(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self.assertEqual(self._tiers(p, "play some music", "en-US"),
+                                 {t: self.MUSIC for t in ("high", "medium", "low")})
+                self.assertNotIn(self.MUSIC,
+                                 self._candidates(p, "play the trailer", "en-US"))
+                tiers = self._tiers(p, "play the trailer", "en-US")
+                self.assertNotIn(self.MUSIC, tiers.values(), tiers)
+
+    def test_multi_word_phrase_is_a_contiguous_token_run(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self.assertNotIn(self.MUSIC, self._candidates(
+                    p, "show me that music video", "en-US"))
+                # the same words, not adjacent, do not form the phrase
+                self.assertIn(self.MUSIC, self._candidates(
+                    p, "play music from the video", "en-US"))
+
+    def test_punctuation_does_not_hide_a_phrase(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                for utterance in ("play the trailer.", "play the trailer, please",
+                                  "Play the TRAILER!", "a music-video please"):
+                    self.assertNotIn(self.MUSIC,
+                                     self._candidates(p, utterance, "en-US"),
+                                     utterance)
+
+    def test_a_phrase_inside_a_word_does_not_occur(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self._register(p, self.MUSIC, "en-US", ["art"])
+                self.assertNotIn(self.MUSIC,
+                                 self._candidates(p, "play some art", "en-US"))
+                self.assertEqual(self._tiers(p, "start the music", "en-US"),
+                                 {t: self.MUSIC for t in ("high", "medium", "low")})
+
+    def test_other_intents_are_unaffected(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self.assertIn(self.VIDEO,
+                              self._candidates(p, "play the trailer", "en-US"))
+                self.assertEqual(p._excluded_labels("play the trailer", "en-US"),
+                                 [self.MUSIC])
+
+    def test_each_language_keeps_its_own_phrases(self):
+        """A later es-ES registration must not replace the en-US phrases."""
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self.assertNotIn(self.MUSIC,
+                                 self._candidates(p, "play the trailer", "en-US"))
+                self.assertNotIn(self.MUSIC,
+                                 self._candidates(p, "pon el avance", "es-ES"))
+
+    def test_a_phrase_does_not_cross_languages(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self.assertIn(self.MUSIC,
+                              self._candidates(p, "pon el trailer", "es-ES"))
+                self.assertIn(self.MUSIC,
+                              self._candidates(p, "play the avance", "en-US"))
+
+    def test_a_dialect_uses_its_closest_registration(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self.assertNotIn(self.MUSIC,
+                                 self._candidates(p, "play the trailer", "en-GB"))
+                self.assertNotIn(self.MUSIC,
+                                 self._candidates(p, "pon el avance", "es-MX"))
+
+    def test_a_language_without_phrases_borrows_none(self):
+        """pt-PT registers no blacklist, so pt-BR resolves to pt-PT, which
+        suppresses nothing, never to another language's phrases."""
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self._register(p, self.MUSIC, "pt-PT")
+                self.assertIn(self.MUSIC,
+                              self._candidates(p, "toca o trailer", "pt-BR"))
+
+    def test_re_registering_a_language_replaces_its_phrases(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self._register(p, self.MUSIC, "en-US")
+                self.assertIn(self.MUSIC,
+                              self._candidates(p, "play the trailer", "en-US"))
+                self.assertNotIn(self.MUSIC,
+                                 self._candidates(p, "pon el avance", "es-ES"))
+
+
+class TestBlacklistConcurrentRegistration(unittest.TestCase):
+    """Bus handlers run on a thread pool, so skills register intents while
+    utterances are matched. Matching must never fail because a registration
+    changed the blacklist store under it."""
+
+    def _register(self, p, skill_id, intent_name, lang="en-US", blacklist=None):
+        data = {"skill_id": skill_id, "intent_name": intent_name,
+                "lang": lang, "samples": ["play music"]}
+        if blacklist is not None:
+            data["blacklist"] = blacklist
+        p._handle_intent4_register_template(
+            Message(SpecMessage.INTENT_REGISTER_TEMPLATE.value,
+                    data=data, context={"skill_id": skill_id}))
+
+    def test_matching_while_skills_register(self):
+        import threading
+        p = _make_prototype_pipeline()
+        self._register(p, "music.skill", "play_music", blacklist=["trailer"])
+        for k in range(300):
+            self._register(p, f"s{k}.skill", f"i{k}")
+        errors = []
+        suppressed = []
+        done = threading.Event()
+
+        def match():
+            while not done.is_set():
+                try:
+                    suppressed.append(
+                        p._excluded_labels("play the trailer now", "en-US"))
+                except RuntimeError as exc:
+                    errors.append(exc)
+
+        matcher = threading.Thread(target=match)
+        matcher.start()
+        try:
+            langs = iter(["es-ES", "pt-PT", "fr-FR", "de-DE", "it-IT",
+                          "nl-NL", "ca-ES", "gl-ES", "pl-PL", "sv-SE"])
+            for k in range(300, 900):
+                self._register(p, f"s{k}.skill", f"i{k}")
+                if k % 100 == 0:
+                    # a new language of the blacklisted intent itself
+                    self._register(p, "music.skill", "play_music",
+                                   lang=next(langs), blacklist=["avance"])
+        finally:
+            done.set()
+            matcher.join()
+        self.assertEqual(errors, [])
+        self.assertTrue(suppressed)
+        self.assertEqual(p._excluded_labels("play the trailer now", "en-US"),
+                         ["music.skill:play_music"])
+
+
+class TestRequiredKeywords(unittest.TestCase):
+    """OVOS-INTENT-3 §5.6: "The engine **MUST NOT** report a match for the
+    intent when no keyword of the set occurs. Like `.blacklist` suppression,
+    this is a hard, score-independent rejection, and every engine that scores
+    the intent applies it."
+
+    Both intents score above every tier threshold for any utterance, and the
+    tie goes to LIFESPAN, so only the required keywords decide. Every case
+    runs in both modes.
+    """
+
+    LIFESPAN = "confucius.skill:confucius_lifespan"
+    QUOTE = "confucius.skill:confucius_quote"
+    TIERS = ("high", "medium", "low")
+
+    def _register(self, p, label, lang, required=None):
+        skill_id, intent_name = label.split(":")
+        data = {"skill_id": skill_id, "intent_name": intent_name,
+                "lang": lang, "samples": ["when was confucius born"]}
+        if required is not None:
+            data["required_keywords"] = required
+        p._handle_intent4_register_template(
+            Message(SpecMessage.INTENT_REGISTER_TEMPLATE.value,
+                    data=data, context={"skill_id": skill_id}))
+
+    def _pipelines(self):
+        proto = _make_prototype_pipeline()
+        classifier = _make_classifier_pipeline({"low_tier": "classifier"})
+        classifier.model.classes_ = np.array([self.LIFESPAN, self.QUOTE])
+        classifier.model.predict_proba.return_value = np.array([[0.95, 0.05]])
+        for p in (proto, classifier):
+            self._register(p, self.LIFESPAN, "en-US", ["confucius", "kong fuzi"])
+            self._register(p, self.LIFESPAN, "de-DE", ["konfuzius", "kong fuzi"])
+            self._register(p, self.QUOTE, "en-US")
+            self._register(p, self.QUOTE, "de-DE", [])
+        proto.model.encode.side_effect = None
+        proto.model.encode.return_value = np.array([[1.0, 0.0, 0.0, 0.0]],
+                                                   dtype=np.float32)
+        return {"prototype": proto, "classifier": classifier}
+
+    def _tiers(self, p, utterance, lang):
+        msg = Message("recognizer_loop:utterance",
+                      {"utterances": [utterance], "lang": lang})
+        out = {}
+        for tier in self.TIERS:
+            match = getattr(p, f"match_{tier}")([utterance], lang, msg)
+            out[tier] = match.match_type if match else None
+        return out
+
+    def _candidates(self, p, utterance, lang):
+        return [label for _, label, _, _ in p._match(utterance, None, lang)]
+
+    def test_named_person_matches_and_another_person_does_not(self):
+        cases = {"en-US": ("when was confucius born", "when was einstein born"),
+                 "de-DE": ("wann wurde konfuzius geboren",
+                           "wann wurde einstein geboren")}
+        for mode, p in self._pipelines().items():
+            for lang, (named, other) in cases.items():
+                with self.subTest(mode=mode, lang=lang):
+                    self.assertEqual(self._tiers(p, named, lang),
+                                     {t: self.LIFESPAN for t in self.TIERS})
+                    self.assertEqual(self._candidates(p, other, lang), [self.QUOTE])
+                    self.assertNotIn(self.LIFESPAN,
+                                     self._tiers(p, other, lang).values())
+
+    def test_multi_word_keyword_is_a_contiguous_token_run(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self.assertEqual(self._candidates(p, "when was Kong Fuzi born?", "en-US"),
+                                 [self.LIFESPAN, self.QUOTE])
+                self.assertEqual(self._candidates(p, "kong said fuzi was born", "en-US"),
+                                 [self.QUOTE])
+
+    def test_punctuation_does_not_hide_a_keyword(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                for utterance in ("When was CONFUCIUS born?", "confucius, when was he born",
+                                  "was it confucius' birth"):
+                    self.assertEqual(self._candidates(p, utterance, "en-US"),
+                                     [self.LIFESPAN, self.QUOTE], utterance)
+
+    def test_a_keyword_inside_a_word_does_not_occur(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                for utterance in ("when was neoconfucius born",
+                                  "when were the confuciuses born",
+                                  "when was kong fuzian born"):
+                    self.assertEqual(self._candidates(p, utterance, "en-US"),
+                                     [self.QUOTE], utterance)
+
+    def test_a_keyword_does_not_cross_languages(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self.assertEqual(self._candidates(p, "when was konfuzius born", "en-US"),
+                                 [self.QUOTE])
+                self.assertEqual(self._candidates(p, "wann wurde confucius geboren", "de-DE"),
+                                 [self.QUOTE])
+
+    def test_a_keyword_occurs_in_unspaced_text(self):
+        """OVOS-INTENT-2 §4.3: each Han character is a word, so a Han
+        keyword occurs inside an unspaced utterance and a Latin keyword
+        occurs next to Han text."""
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self._register(p, self.LIFESPAN, "zh-CN", ["孔子", "confucius"])
+                self._register(p, self.QUOTE, "zh-CN")
+                for utterance in ("孔子是哪年出生的", "confucius是哪年出生的"):
+                    self.assertEqual(self._candidates(p, utterance, "zh-CN"),
+                                     [self.LIFESPAN, self.QUOTE], utterance)
+                self.assertEqual(self._candidates(p, "爱因斯坦是哪年出生的", "zh-CN"),
+                                 [self.QUOTE])
+
+    def test_a_language_without_required_keywords_has_no_requirement(self):
+        """fr-FR registers no `.required`, so a French utterance naming
+        nobody still matches, and never borrows the en-US or de-DE set."""
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self._register(p, self.LIFESPAN, "fr-FR")
+                self.assertEqual(self._tiers(p, "quand est né einstein", "fr-FR"),
+                                 {t: self.LIFESPAN for t in self.TIERS})
+
+    def test_a_dialect_uses_its_closest_registration(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self.assertEqual(self._candidates(p, "when was einstein born", "en-GB"),
+                                 [self.QUOTE])
+                self.assertEqual(self._candidates(p, "when was confucius born", "en-GB"),
+                                 [self.LIFESPAN, self.QUOTE])
+                self.assertEqual(self._candidates(p, "wann starb mozart", "de-AT"),
+                                 [self.QUOTE])
+
+    def test_an_intent_without_required_keywords_is_unchanged(self):
+        """QUOTE registers no `required_keywords` in en-US and an empty list
+        in de-DE: neither is a requirement, so it answers every utterance."""
+        for mode, p in self._pipelines().items():
+            for lang, utterance in (("en-US", "tell me something wise"),
+                                    ("de-DE", "sag mir etwas weises")):
+                with self.subTest(mode=mode, lang=lang):
+                    self.assertIn(self.QUOTE, self._candidates(p, utterance, lang))
+
+    def test_re_registering_a_language_replaces_its_keywords(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                self._register(p, self.LIFESPAN, "en-US", ["laozi"])
+                self.assertEqual(self._candidates(p, "when was confucius born", "en-US"),
+                                 [self.QUOTE])
+                self.assertEqual(self._candidates(p, "when was laozi born", "en-US"),
+                                 [self.LIFESPAN, self.QUOTE])
+                self._register(p, self.LIFESPAN, "en-US")
+                self.assertEqual(self._candidates(p, "when was einstein born", "en-US"),
+                                 [self.LIFESPAN, self.QUOTE])
+                # the de-DE set is untouched by the en-US registrations
+                self.assertEqual(self._candidates(p, "wann starb mozart", "de-DE"),
+                                 [self.QUOTE])
+
+    def test_deregistration_drops_the_keywords(self):
+        for mode, p in self._pipelines().items():
+            with self.subTest(mode=mode):
+                p._handle_intent4_deregister_intent(Message(
+                    SpecMessage.INTENT_DEREGISTER.value,
+                    data={"skill_id": "confucius.skill",
+                          "intent_name": "confucius_lifespan"},
+                    context={"skill_id": "confucius.skill"}))
+                self.assertNotIn(self.LIFESPAN, p.required_keywords)
+                self._register(p, self.LIFESPAN, "en-US")
+                self.assertEqual(self._candidates(p, "when was einstein born", "en-US"),
+                                 [self.LIFESPAN, self.QUOTE])
+
+
 class TestPadatiousContextGating(unittest.TestCase):
     """OVOS-CONTEXT-1 §6/§6.1 gating for the legacy ``padatious:register_intent``
     wire contract, mirroring ``TestIntent4ContextGating``. §6's tolerated
@@ -692,7 +1126,7 @@ class TestPadatiousContextGating(unittest.TestCase):
         p.model.encode.return_value = np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32)
         sess = MagicMock()
         sess.intent_context = intent_context
-        with patch("ovos_m2v_pipeline.SessionManager.get", return_value=sess):
+        with patch("ovos_m2v_pipeline.matching.SessionManager.get", return_value=sess):
             return list(p._match("play music"))
 
     def test_gate_stored_on_register(self):
@@ -788,9 +1222,16 @@ class TestPadatiousContextGating(unittest.TestCase):
         key_without_gate = cache.load.call_args[0][1]
 
         self._register(p, requires=["mode"])
+        # the templates are unchanged, so the registration is recognised
+        # before the cache is even read; the new gate is still recorded
+        self.assertEqual(cache.load.call_count, 1)
+        self.assertEqual(p._context_gates["music.skill:play_music"][0], ["mode"])
+
+        # and a cold store keys it the same way
+        p._forget(lambda label: label == "music.skill:play_music")
+        self._register(p, requires=["mode"])
         self.assertEqual(cache.load.call_count, 2)
         key_with_gate = cache.load.call_args[0][1]
-
         self.assertEqual(key_without_gate, key_with_gate)
 
 
@@ -829,9 +1270,7 @@ class TestPadatiousLegacyEntityExpansion(unittest.TestCase):
         # two entity values -> two filled prototypes, no literal placeholder
         n = (labels == "paint.skill:paint_it").sum()
         self.assertEqual(n, 2)
-        self.assertNotIn("I like {color}", encoded_sentences)
-        self.assertIn("I like red", encoded_sentences)
-        self.assertIn("I like blue", encoded_sentences)
+        self.assertEqual(sorted(encoded_sentences), ["i like blue", "i like red"])
 
     def test_legacy_registration_cache_key_includes_entity_values(self):
         """The cache key computed by the legacy handler itself (not just
@@ -1494,6 +1933,4 @@ class TestTemplateRegistrationWithoutLang(unittest.TestCase):
                   "lang": "en-US", "samples": ["I like {color}"]},
             context={"skill_id": "paint.skill"}))
         self.assertIn("paint.skill:paint_it", p.intents)
-        self.assertNotIn("I like {color}", encoded)
-        self.assertIn("I like red", encoded)
-        self.assertIn("I like blue", encoded)
+        self.assertEqual(sorted(encoded), ["i like blue", "i like red"])

@@ -2,7 +2,7 @@
 must be deterministic across boots, independent of the order in which
 concurrent bus registrations happen to land.
 
-All tests drive the real `Model2VecIntentPipeline._match_prototype` /
+All tests drive the real `PrototypeMatcher.candidates` /
 `PrototypeIntentStore` code, not a re-implementation of the ranking rule, so
 they exercise the exact sort/fold sites the bug lives in.
 """
@@ -44,7 +44,7 @@ def _prototype_pipeline():
 
 class TestRankingTieBreak(unittest.TestCase):
     """Part (a): the probe's exact-tie case, driven through the real
-    ``_match_prototype`` ranking sort.
+    ``PrototypeMatcher.candidates`` ranking sort.
     """
 
     def _ranked_winner(self, order):
@@ -54,7 +54,7 @@ class TestRankingTieBreak(unittest.TestCase):
         # exact cosine tie regardless of registration order.
         for label in order:
             pipeline.prototype_store.add(model, label, ["tie sentence"])
-        candidates = list(pipeline._match_prototype("tie sentence"))
+        candidates = list(pipeline._matcher.candidates("tie sentence"))
         ranked = [(label, score) for _skill, label, score in candidates]
         return ranked
 
@@ -75,7 +75,7 @@ class TestRankingTieBreak(unittest.TestCase):
 class TestConsolidationOrderInvariance(unittest.TestCase):
     """Part (b): registering a handful of intents in different orders must
     consolidate to bit-identical store arrays and produce identical
-    ``_match_prototype`` rankings.
+    ``PrototypeMatcher.candidates`` rankings.
     """
 
     LABELS = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]
@@ -98,7 +98,7 @@ class TestConsolidationOrderInvariance(unittest.TestCase):
         return pipeline
 
     def _ranked(self, pipeline, query_text):
-        candidates = list(pipeline._match_prototype(query_text))
+        candidates = list(pipeline._matcher.candidates(query_text))
         return [(label, score) for _skill, label, score in candidates]
 
     def test_order_invariant_ranking_and_arrays(self):
@@ -145,7 +145,7 @@ _SUBPROCESS_SCRIPT = textwrap.dedent("""
 
     out = []
     for q in {queries!r}:
-        candidates = list(pipeline._match_prototype(q))
+        candidates = list(pipeline._matcher.candidates(q))
         out.append([(label, score) for _skill, label, score in candidates])
     print("RESULT=" + repr(out))
 """)

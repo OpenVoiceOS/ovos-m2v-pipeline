@@ -1,30 +1,29 @@
-"""Every `LABEL_ALIASES` value that names a skill must be a label the pinned
-skill revision actually registers.
+"""Every `LABEL_ALIASES` value that names a skill must be a label the skill
+registers at the head the builder reads.
 
-`train/build_dataset.py` states its own contract on `LABEL_ALIASES`: "each
-right-hand side is what the pinned revision registers today." A right-hand
-side that the pinned sha does not register rescues nothing -- the corpus
-rows that alias was meant to save still drop as `unresolved_labels`, and the
-comment lies about what the table does.
+`train/build_dataset.py` states its own contract on `LABEL_ALIASES`: each
+right-hand side is what the skill registers today. A right-hand side the
+skill does not register rescues nothing -- the corpus rows that alias was
+meant to save still drop as `unresolved_labels`, and the comment lies about
+what the table does.
 
-`PINNED_REGISTRATIONS` below is the real intent set each aliased skill
-registers, read with `build_dataset.registered_intents` from the real skill
-repo and frozen here. It does not derive from `LABEL_ALIASES`, so an alias
-cannot pass because the table claims it. The snapshot is keyed by the sha it
-was read at, in `PINNED_REFS`. The test rebuilds those skills as fixture git
-repos carrying exactly that intent set, then runs
-`build_dataset.build_registry` over them as the real builder does.
+Two checks, one offline and one over the network:
 
-Three checks keep the snapshot honest:
+- `FIXTURE_REGISTRATIONS` is an intent set per aliased skill, read once from
+  the real repositories with `build_dataset.registered_intents`. It does not
+  derive from `LABEL_ALIASES`, so an alias cannot pass because the table
+  claims it. The offline test rebuilds those skills as fixture git repos
+  carrying exactly that set and runs `build_dataset.build_registry` over
+  them as the real builder does. It proves the registry maps the aliases;
+  it says nothing about today's skills.
+- `test_every_skill_alias_resolves_at_the_dev_head` reads each real skill at
+  the branch `train/sources.yaml` names for it, over the network, and checks
+  every alias against what it registers there. It runs only when
+  `M2V_NETWORK=1`. A head that moves on is not a failure; a head that stops
+  registering an alias target is.
 
-- `test_the_snapshot_is_keyed_by_the_shas_sources_yaml_pins` reads
-  `train/sources.yaml`. A re-pin of an aliased skill fails it until
-  `PINNED_REFS` and `PINNED_REGISTRATIONS` are refreshed from the new sha.
-- `test_the_snapshot_matches_the_real_repos_at_the_pinned_shas` reads each
-  real repo at the sha `sources.yaml` pins, over the network. It runs only
-  when `M2V_NETWORK=1`.
-- the positive control proves the fixture registry builder finds a label
-  that is present.
+The positive control proves the fixture registry builder finds a label that
+is present.
 """
 import ast
 import importlib.util
@@ -63,18 +62,17 @@ PIPELINE_IDS = {"ocp", "common_query", "stop", "persona", "common_reading"}
 SKILL_ALIASES = {k: v for k, v in _ALIASES.items()
                   if v.partition(":")[0] not in PIPELINE_IDS}
 
-#: The full intent set each skill registers at the sha `train/sources.yaml`
-#: pins for it today, read offline from a local checkout of the real skill
-#: repo at that exact sha with `build_dataset.registered_intents`. This is
-#: ground truth independent of `LABEL_ALIASES` -- it is not filtered to the
-#: names the alias table happens to claim.
-PINNED_REGISTRATIONS = {
+#: The intent set each aliased skill registered when this fixture was read,
+#: from a checkout of the real skill repo with
+#: `build_dataset.registered_intents`. Independent of `LABEL_ALIASES`: it is
+#: not filtered to the names the alias table happens to claim.
+FIXTURE_REGISTRATIONS = {
     "ovos-skill-alerts.openvoiceos": {
         "add_list_subitems", "calendar_list", "cancel_alert",
         "change_media_properties", "change_priority", "change_repeat",
-        "change_until", "create_alarm", "create_alarm_alt", "create_event",
-        "create_list", "create_reminder", "create_reminder_recurring",
-        "create_timer", "dav_sync", "delete_list", "delete_list_entries",
+        "change_until", "create_alarm", "create_event", "create_list",
+        "create_reminder", "create_timer", "dav_sync", "delete_list",
+        "delete_list_entries",
         "list_alerts", "missed_alerts", "query_list_entries",
         "query_list_names", "reschedule_alert", "timer_status",
     },
@@ -85,50 +83,43 @@ PINNED_REGISTRATIONS = {
         "fuster_lifespan", "fuster_quotes", "who",
     },
     "ovos-skill-mark1-ctrl.openvoiceos": {
-        "blink", "brightness", "crazy_eyes", "custom_eye_color",
-        "eye_color", "listen", "look_down", "look_left", "look_left_right",
-        "look_right", "look_up", "look_up_down", "narrow_eyes", "reset",
-        "smile", "spin", "think",
+        "blink", "brightness", "crazy_eyes", "custom_eye_color", "eye_color",
+        "listen", "look_down", "look_left", "look_left_right", "look_right",
+        "look_up", "look_up_down", "narrow_eyes", "reset", "smile", "spin",
+        "think",
     },
     "ovos-skill-volume.openvoiceos": {
         "change_volume", "current_volume", "increase_volume", "less_volume",
-        "volume.max.boost", "volume.mute", "volume.mute.toggle",
-        "volume.reset", "volume.unmute", "volume_level",
+        "volume_level", "volume_max_boost", "volume_mute",
+        "volume_mute_toggle", "volume_reset", "volume_unmute",
     },
     "ovos-skill-weather.openvoiceos": {
-        "do-i-need-an-umbrella", "do.i.need.an.umbrella", "humidity",
-        "is_hot_or_cold", "is_wind", "next_rain", "sunrise", "sunset",
-        "temperature", "weather", "weather_condition",
+        "humidity", "is_wind", "next_rain", "sunrise",
+        "sunset", "temperature", "weather", "weather_condition",
     },
-    "ovos-skill-wolfie.openvoiceos": {"search_wolfie"},
-    "ovos-skill-wordnet.openvoiceos": {"search_wordnet"},
+    "ovos-skill-wolfie.openvoiceos": {
+        "search_wolfie",
+    },
+    "ovos-skill-wordnet.openvoiceos": {
+        "search_wordnet",
+    },
     "skill-ovos-wallpapers.openvoiceos": {
         "make_wallpaper", "next_picture", "picture_about", "picture_random",
         "previous_picture", "wallpaper_about", "wallpaper_random",
     },
 }
 
-#: The `skill_refs` entry and the sha each `PINNED_REGISTRATIONS` set was
-#: read at. A re-pin in `train/sources.yaml` must update both tables.
-PINNED_REFS = {
-    "ovos-skill-alerts.openvoiceos":
-        ("ovos/skills/ovos-skill-alerts", "9f6f7ec7d8cc6059ec024bdddae8b85968b48342"),
-    "ovos-skill-confucius-quotes.openvoiceos":
-        ("ovos/skills/ovos-skill-confucius-quotes", "eb0dd4cdfffa99b7e369378a4b3150a92f1e73d2"),
-    "ovos-skill-fuster-quotes.openvoiceos":
-        ("ovos/skills/ovos-skill-fuster-quotes", "adcd72cbc2e883f434a81cafe818a76dde829d22"),
-    "ovos-skill-mark1-ctrl.openvoiceos":
-        ("ovos/skills/ovos-skill-mark1-ctrl", "3d3e5abe2f9bef4e9a8a9a042abda4827b40fd57"),
-    "ovos-skill-volume.openvoiceos":
-        ("ovos/skills/ovos-skill-volume", "94a3c3ac7841edffb15546abe50f16b404561092"),
-    "ovos-skill-weather.openvoiceos":
-        ("ovos/skills/ovos-skill-weather", "64900360ba0eb1a59cbdad638ec3780c63e20b41"),
-    "ovos-skill-wolfie.openvoiceos":
-        ("ovos/skills/ovos-skill-wolfie", "bca7e6e6754626823990cc13093f9de8ba1b8e47"),
-    "ovos-skill-wordnet.openvoiceos":
-        ("ovos/skills/ovos-skill-wordnet", "6efb78c2250c3ab0c4b754fa75be99d5ad260c6e"),
-    "skill-ovos-wallpapers.openvoiceos":
-        ("ovos/skills/ovos-skill-wallpapers", "209a55c372eeb06b600e18b4076f8579029aea73"),
+#: The `skill_refs` path of each aliased skill.
+ALIASED_REPOS = {
+    "ovos-skill-alerts.openvoiceos": "ovos/skills/ovos-skill-alerts",
+    "ovos-skill-confucius-quotes.openvoiceos": "ovos/skills/ovos-skill-confucius-quotes",
+    "ovos-skill-fuster-quotes.openvoiceos": "ovos/skills/ovos-skill-fuster-quotes",
+    "ovos-skill-mark1-ctrl.openvoiceos": "ovos/skills/ovos-skill-mark1-ctrl",
+    "ovos-skill-volume.openvoiceos": "ovos/skills/ovos-skill-volume",
+    "ovos-skill-weather.openvoiceos": "ovos/skills/ovos-skill-weather",
+    "ovos-skill-wolfie.openvoiceos": "ovos/skills/ovos-skill-wolfie",
+    "ovos-skill-wordnet.openvoiceos": "ovos/skills/ovos-skill-wordnet",
+    "skill-ovos-wallpapers.openvoiceos": "ovos/skills/ovos-skill-wallpapers",
 }
 
 SOURCES = Path(__file__).resolve().parents[1] / "train" / "sources.yaml"
@@ -173,48 +164,99 @@ def _build_fixture_registry(tmp_path: Path, fixture_intents: dict):
         "skill_refs": {"refs": refs},
         "git_sources": [],
     }
-    labels, by_skill_fold, intents_by_skill = bd.build_registry(cfg, ws)
-    return labels
+    return bd.build_registry(cfg, ws)
 
 
 def test_positive_control_registry_contains_a_known_label(tmp_path):
     """Sanity check the fixture-registry builder itself: a label the fixture
     obviously carries must come back, or every result below is worthless."""
-    labels = _build_fixture_registry(
+    labels, _, _ = _build_fixture_registry(
         tmp_path, {"a_skill.openvoiceos": {"known.intent"}})
     assert "a_skill.openvoiceos:known.intent" in labels
 
 
 def test_every_aliased_skill_has_a_frozen_registration_set():
-    """Guards `PINNED_REGISTRATIONS` itself: an alias naming a skill not
+    """Guards `FIXTURE_REGISTRATIONS` itself: an alias naming a skill not
     listed there would be silently unchecked by the test below."""
-    missing = _ALIASED_SKILLS - set(PINNED_REGISTRATIONS)
+    missing = _ALIASED_SKILLS - set(FIXTURE_REGISTRATIONS)
     assert not missing, f"no frozen registration set for {missing}"
 
 
-def test_every_skill_alias_resolves_at_the_pinned_revision(tmp_path):
-    labels = _build_fixture_registry(tmp_path, PINNED_REGISTRATIONS)
+def test_every_skill_alias_resolves_in_the_fixture_registry(tmp_path):
+    labels, _, _ = _build_fixture_registry(tmp_path, FIXTURE_REGISTRATIONS)
     checked = sorted(SKILL_ALIASES.items())
     failing = [(k, v) for k, v in checked if v not in labels]
     assert not failing, (
         f"{len(failing)}/{len(checked)} LABEL_ALIASES values do not resolve "
-        f"at the pinned revision they claim to: {failing}")
+        f"in the registry built from the fixture: {failing}")
 
 
-def _sources_refs() -> dict:
+LEDGER = Path(__file__).resolve().parents[1] / "train" / "labels.yaml"
+
+#: Corpus spellings older than any ledger label that must reach the same
+#: survivor as the ledger entry they predate. The localize export keys on
+#: file names; the older exports carry the Adapt intent name.
+OLD_SPELLINGS = {
+    "ovos-skill-alerts.openvoiceos:CreateAlarmAlt": "ovos-skill-alerts.openvoiceos:create_alarm",
+}
+
+#: Ledger removals this builder sends somewhere else. `INTENT_ALIASES` maps
+#: the corpora's `volume.mute` to `volume.mute.toggle`, which resolves to
+#: `volume_mute_toggle`; the ledger, read from the skill's own files, names
+#: `volume_mute`. Which intent the corpus rows mean is a separate question
+#: from the folds this test guards.
+LEDGER_EXCEPTIONS = {"ovos-skill-volume.openvoiceos:volume.mute"}
+
+
+def _folds_to_check() -> dict:
+    """Every label the ledger removes from a skill with a frozen registration
+    set, with the label its phrasings went to. A removal whose label the
+    fixture still registers has not happened yet and is left out."""
     import yaml
-    return yaml.safe_load(SOURCES.read_text(encoding="utf-8"))["skill_refs"]["refs"]
+    ledger = yaml.safe_load(LEDGER.read_text(encoding="utf-8"))
+    folds = {}
+    for entry in ledger["removed"]:
+        label, target = entry["label"], entry.get("merged_into")
+        skill, _, intent = label.partition(":")
+        if not target or skill not in FIXTURE_REGISTRATIONS:
+            continue
+        if intent in FIXTURE_REGISTRATIONS[skill] or label in LEDGER_EXCEPTIONS:
+            continue
+        folds[label] = target
+    return {**folds, **OLD_SPELLINGS}
 
 
-def test_the_snapshot_is_keyed_by_the_shas_sources_yaml_pins():
-    assert set(PINNED_REFS) == set(PINNED_REGISTRATIONS)
-    refs = _sources_refs()
-    stale = {skill_id: (path, sha, refs.get(path))
-             for skill_id, (path, sha) in sorted(PINNED_REFS.items())
-             if refs.get(path) != sha}
-    assert not stale, (
-        "train/sources.yaml re-pins an aliased skill; refresh PINNED_REFS and "
-        f"PINNED_REGISTRATIONS from the new sha: {stale}")
+def test_every_folded_label_reaches_its_survivor(tmp_path):
+    """A corpus row under a label the skill folded away must train the label
+    it folded into. Without an alias the row resolves to nothing and drops
+    as `unknown-intent`, and no other check notices, because the alias that
+    is missing has no right-hand side to test."""
+    registry = _build_fixture_registry(tmp_path, FIXTURE_REGISTRATIONS)
+    folds = _folds_to_check()
+    assert "ovos-skill-alerts.openvoiceos:create_reminder_recurring" in folds
+    wrong = {}
+    for label, target in sorted(folds.items()):
+        skill, _, intent = label.partition(":")
+        got = bd.resolve_label(bd.make_label(skill, intent), *registry, {})
+        if got[0] != target:
+            wrong[label] = {"want": target, "got": got}
+    assert not wrong, (
+        f"{len(wrong)}/{len(folds)} folded labels do not reach their survivor: "
+        f"{wrong}")
+
+
+def _branches() -> dict:
+    import yaml
+    sys.path.insert(0, str(BUILDER.parent))
+    import source_refs
+    return source_refs.skill_entries(
+        yaml.safe_load(SOURCES.read_text(encoding="utf-8")))
+
+
+def test_every_aliased_skill_is_a_listed_skill_repository():
+    assert set(ALIASED_REPOS) == set(FIXTURE_REGISTRATIONS)
+    missing = sorted(p for p in ALIASED_REPOS.values() if p not in _branches())
+    assert not missing, f"aliased skills train/sources.yaml does not list: {missing}"
 
 
 def _fetch(url: str) -> bytes:
@@ -227,9 +269,11 @@ def _fetch(url: str) -> bytes:
         return resp.read()
 
 
-def _registered_at(repo: str, sha: str) -> set:
-    """`build_dataset.registered_intents`, read from GitHub at *sha*."""
+def _registered_at(repo: str, ref: str) -> set:
+    """`build_dataset.registered_intents`, read from GitHub at *ref*."""
     import json
+    sha = json.loads(_fetch(
+        f"https://api.github.com/repos/{repo}/commits/{ref}"))["sha"]
     tree = json.loads(_fetch(
         f"https://api.github.com/repos/{repo}/git/trees/{sha}?recursive=1"))
     assert not tree.get("truncated"), f"{repo}@{sha}: tree listing truncated"
@@ -252,13 +296,13 @@ def _registered_at(repo: str, sha: str) -> set:
 
 @pytest.mark.skipif(os.environ.get("M2V_NETWORK") != "1",
                     reason="reads the real skill repos; set M2V_NETWORK=1")
-def test_the_snapshot_matches_the_real_repos_at_the_pinned_shas():
-    refs = _sources_refs()
-    wrong = {}
-    for skill_id, (path, _sha) in sorted(PINNED_REFS.items()):
-        sha = refs[path]
-        real = _registered_at(f"OpenVoiceOS/{Path(path).name}", sha)
-        if real != PINNED_REGISTRATIONS[skill_id]:
-            wrong[skill_id] = {"missing": sorted(real - PINNED_REGISTRATIONS[skill_id]),
-                               "extra": sorted(PINNED_REGISTRATIONS[skill_id] - real)}
-    assert not wrong, f"frozen registrations differ from the pinned repos: {wrong}"
+def test_every_skill_alias_resolves_at_the_dev_head():
+    branches = _branches()
+    failing = []
+    for skill_id, path in sorted(ALIASED_REPOS.items()):
+        real = _registered_at(f"OpenVoiceOS/{Path(path).name}", branches[path])
+        failing += [(k, v) for k, v in sorted(SKILL_ALIASES.items())
+                    if v.partition(":")[0] == skill_id
+                    and v.partition(":")[2] not in real]
+    assert not failing, (
+        f"LABEL_ALIASES values the skills do not register at their heads: {failing}")

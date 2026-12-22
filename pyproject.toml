@@ -11,7 +11,7 @@ license = { text = "Apache License 2.0" }
 authors = [{ name = "TigreGoticoLda", email = "jarbasai@mailfence.com" }]
 maintainers = [{ name = "OpenVoiceOS" }]
 
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
@@ -21,15 +21,11 @@ classifiers = [
 dependencies = [
     # opm.pipeline entrypoints + the bus-client 2.x e2e stack need modern opm;
     # the prerelease floor lets the resolver pick it without --pre.
-    "ovos-plugin-manager>=2.3.0a1,<3.0.0",
+    "ovos-plugin-manager>=2.3.0a1",
     "ovos-bus-client>=2.5.1a1,<3.0.0",
     "ovos-config",
     "ovos-utils>=0.3.4,<1.0.0",
-    "ovos-spec-tools>=1.11.2a1",
-    # model2vec 0.9.0 removed the `inference` extra. The classifier load
-    # path needs scikit-learn + skops only for a LEGACY `pipeline.skops`
-    # head; those two live in the `legacy` extra below and are imported
-    # when such a checkpoint is read, never at import time.
+    "ovos-spec-tools>=1.16.2a1",
     "model2vec>=0.9.0",
     # model2vec asks for `tokenizers>=0.20` with no ceiling, so under
     # `--prerelease=allow` the resolver takes 1.0.0rc2. That release ships
@@ -39,28 +35,39 @@ dependencies = [
     # one of them, so the plugin cannot load any model at all. The ceiling
     # belongs upstream in model2vec; it is held here until that lands.
     "tokenizers<1.0.0",
+    # the classifier head is read on its own when the embedding is shared
+    "safetensors",
 ]
 
 [project.optional-dependencies]
-# Only the LEGACY checkpoint format needs these. model2vec reads a
-# `pipeline.skops` head through skops and scikit-learn, which pull scipy and
-# joblib with them: 151 MB of site-packages measured on python 3.11. Every
-# model this plugin ships uses `head.safetensors`, which is plain numpy, so
-# the runtime carried that weight for a format it never loads. A legacy
-# checkpoint loaded without this extra raises
-# `LegacyCheckpointExtraMissing`, which names the extra and the converter.
+# model2vec reads a `pipeline.skops` head, the format before
+# `head.safetensors`, through these two.
 legacy = [
     "scikit-learn",
     "skops",
 ]
+# train/build_from_skills.py. Typed slots are filled from these parsers and the
+# set of types from the transformer; the build refuses to run without them.
+corpus = [
+    "pyyaml>=5.1",
+    "ovos-number-parser",
+    "ovos-date-parser",
+    "ovos-color-parser",
+    "ovos-lang-parser",
+    "ovos-typed-slots-transformer>=0.0.1a4",
+]
 test = [
-    "pytest",
+    "ovos-m2v-pipeline[corpus,legacy]",
+    # Measured floor for the --import-mode=importlib in [tool.pytest.ini_options]:
+    # 7.0.0 collects all 712 tests under it. 6.2.5 cannot run this dependency
+    # set at all, because the installed anyio plugin imports _pytest.scope.
+    "pytest>=7.0",
     "pytest-cov",
     "numpy",
     # INTENT-4 consumer e2e stack floor (ovos.intent.register.* topics +
     # E2EPipelineHarness namespace flags). Mirrors ovos-test-harness@dev.
     "ovos-bus-client>=2.5.1a1,<3.0.0",
-    "ovos-spec-tools>=1.11.2a1",
+    "ovos-spec-tools>=1.16.2a1",
     "ovoscope>=1.8.1a1",
     "pandas>=1.5.0",
     "scikit-learn>=1.0.0",
@@ -80,9 +87,27 @@ ovos-m2v-prototypes = "ovos_m2v_pipeline.cli:main"
 ovos-m2v-pipeline = "ovos_m2v_pipeline:Model2VecIntentPipeline"
 ovos-m2v-prototype-pipeline = "ovos_m2v_pipeline:Model2VecPrototypePipeline"
 
+[project.entry-points."opm.embeddings.text"]
+ovos-m2v-embeddings-plugin = "ovos_m2v_pipeline.embeddings:Model2VecEmbeddings"
+
 [tool.setuptools]
 packages = ["ovos_m2v_pipeline"]
 include-package-data = true
 
 [tool.setuptools.dynamic]
 version = { attr = "ovos_m2v_pipeline.version.__version__" }
+
+
+[tool.pytest.ini_options]
+# Seven test modules do `from tests.X import ...`, which needs the repository
+# root to be importable. The obvious key, `pythonpath = ["."]`, does that and
+# also puts the root FIRST on sys.path, so the flat-layout `ovos_m2v_pipeline/`
+# directory shadows the installed wheel and the suite stops testing what was
+# built. gh-automations#159 moved CI to the `pytest` console script to obtain
+# that guarantee; the key silently gives it back.
+#
+# importlib mode inserts nothing into sys.path, so the wheel stays the thing
+# under test and the seven modules still resolve. Measured with the wheel
+# installed non-editable, a raise planted in the repository-root copy, and the
+# console script: 0 hits on the planted copy, 712 tests collected.
+addopts = "--import-mode=importlib"

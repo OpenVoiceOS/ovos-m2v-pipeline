@@ -41,30 +41,30 @@ def _discover_intent_files(lang_dir: Path) -> List[Path]:
 
 def _build_from_skill_dir(
     skill_dir: Path, skill_id: str, model_id: str, lang: Optional[str],
-    k: Optional[int], strategy: str,
+    k: Optional[int], strategy: str, model_path: Optional[str] = None,
 ) -> "tuple":
     """Encode a skill's ``locale/<lang>/*.intent`` templates into a store.
 
     Mirrors the expansion ``padatious:register_intent`` runs at registration
     time (``ovos_m2v_pipeline._parse_intent_file`` / ``_raw_intent_lines``),
     without needing a running OVOS instance or its entity registrations --
-    a ``{slot}`` placeholder in a template is left as literal text, so a
-    skill whose intents rely heavily on registered entities gets weaker
-    prototypes from this path than a live registration would; its cache key
-    will then simply miss on boot and the pipeline re-encodes normally,
-    exactly like any other registration-input change.
+    every ``{slot}`` placeholder is dropped as a free slot
+    (``ovos_m2v_pipeline.slots.drop_free_slots``), so a skill whose intents
+    rely heavily on registered entities gets weaker prototypes from this
+    path than a live registration would; its cache key will then simply
+    miss on boot and the pipeline re-encodes normally, exactly like any
+    other registration-input change.
     """
     import model2vec
     from model2vec import StaticModel
 
-    from ovos_m2v_pipeline import (
-        PrototypeIntentStore, _parse_intent_file, _raw_intent_lines,
-        MAX_ENTITY_EXPANSIONS,
-    )
+    from ovos_m2v_pipeline import PrototypeIntentStore, MAX_ENTITY_EXPANSIONS
+    from ovos_m2v_pipeline.intent_files import _parse_intent_file, _raw_intent_lines
+    from ovos_m2v_pipeline.slots import drop_free_slots, literal_keep
     from ovos_m2v_pipeline.cache import compute_cache_key
     from ovos_m2v_pipeline.strategies import PrototypeStrategy
 
-    model = StaticModel.from_pretrained(model_id)
+    model = StaticModel.from_pretrained(model_path or model_id)
     model2vec_version = getattr(model2vec, "__version__", "")
     store = PrototypeIntentStore(strategy=PrototypeStrategy(strategy))
 
@@ -87,18 +87,21 @@ def _build_from_skill_dir(
             intent_name = intent_file.stem
             label = f"{skill_id}:{intent_name}"
             raw_samples = _raw_intent_lines(str(intent_file))
-            sentences = _parse_intent_file(str(intent_file))
+            sentences = drop_free_slots(_parse_intent_file(str(intent_file)))
             if not sentences:
                 LOG.warning(f"skipping empty/malformed '{intent_file}'")
                 continue
             cache_key = compute_cache_key(
                 model_id, model2vec_version,
                 {"k": k, "strategy": strategy,
-                 "max_expansions": MAX_ENTITY_EXPANSIONS},
+                 "max_expansions": MAX_ENTITY_EXPANSIONS,
+                 "free_slots": "dropped",
+                 "text": "word_sequence"},
                 raw_samples, lang=one_lang,
             )
+            literals = literal_keep(raw_samples)
             store.add(model, label, sentences, k=k, cache_key=cache_key,
-                      lang=one_lang)
+                      lang=one_lang, keep=literals)
             cache_keys[label] = cache_key
     return store, model_id, model2vec_version, cache_keys
 
@@ -140,7 +143,7 @@ def _build_from_cache(cache_dir: Path, model_id: str, model2vec_version: str,
 
 def _build_from_dataset(
     dataset: Path, model_id: str, lang: Optional[str],
-    k: Optional[int], strategy: str,
+    k: Optional[int], strategy: str, model_path: Optional[str] = None,
 ) -> "tuple":
     """Encode the built training corpus into a store, one label per language.
 
@@ -168,7 +171,7 @@ def _build_from_dataset(
     if rows.empty:
         raise ValueError(f"no rows in {train_path} for lang {lang!r}")
 
-    model = StaticModel.from_pretrained(model_id)
+    model = StaticModel.from_pretrained(model_path or model_id)
     model2vec_version = getattr(model2vec, "__version__", "")
     store = PrototypeIntentStore(strategy=PrototypeStrategy(strategy))
 
@@ -192,20 +195,21 @@ def _build_from_dataset(
 def _cmd_export(args: argparse.Namespace) -> int:
     from ovos_m2v_pipeline.version import __version__ as plugin_version
 
+    model_id = args.model_id or args.model
     if args.skill_dir:
         store, model_id, model2vec_version, cache_keys = _build_from_skill_dir(
-            Path(args.skill_dir), args.skill_id, args.model, args.lang,
-            args.prototype_k, args.prototype_strategy,
+            Path(args.skill_dir), args.skill_id, model_id, args.lang,
+            args.prototype_k, args.prototype_strategy, model_path=args.model,
         )
     elif args.from_dataset:
         store, model_id, model2vec_version, cache_keys = _build_from_dataset(
-            Path(args.from_dataset), args.model, args.lang,
-            args.prototype_k, args.prototype_strategy,
+            Path(args.from_dataset), model_id, args.lang,
+            args.prototype_k, args.prototype_strategy, model_path=args.model,
         )
     elif args.from_cache:
         import model2vec
         store, model_id, model2vec_version, cache_keys = _build_from_cache(
-            Path(args.from_cache), args.model,
+            Path(args.from_cache), model_id,
             getattr(model2vec, "__version__", ""), args.prototype_strategy,
         )
     else:
@@ -247,6 +251,11 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--model", default="OpenVoiceOS/ovos-m2v-intents-multilingual",
                          help="Model2Vec repo id or local path the "
                               "centroids are built with")
+    export.add_argument("--model-id", default=None,
+                         help="model id recorded in the manifest and hashed "
+                              "into each cache key, when the model is read "
+                              "from a path the runtime does not load it "
+                              "under (default: --model)")
     export.add_argument("--skill-dir",
                          help="path to a skill's repo (containing a "
                               "'locale/<lang>/*.intent' tree)")

@@ -27,8 +27,11 @@ All reads/writes are local disk only; this module never touches the network.
 """
 import hashlib
 import json
+import os
 import re
 import shutil
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -63,12 +66,10 @@ def compute_cache_key(
 ) -> str:
     """Hash the inputs of a prototype registration into a cache key.
 
-    ``raw_samples`` are sorted before hashing: they are the pre-expansion
-    template lines, which are already stable, but ``entity_values`` (the
-    live-registered entity value sets, sourced from a ``set`` upstream) are
-    NOT stable in iteration order across runs -- sorting both here is what
-    makes the key reproducible across restarts for otherwise-identical
-    inputs.
+    ``raw_samples`` (the pre-expansion template lines) and ``entity_values``
+    (the live-registered entity values) are sorted before hashing, so the
+    key depends only on their contents and not on the order the caller
+    passes them in.
 
     ``lang`` is the registration's BCP-47 tag (``None`` for a caller that
     does not partition by language). It is folded into the hash -- on top
@@ -170,7 +171,7 @@ class PrototypeCache:
                 return None
             embeddings = data["embeddings"].astype(np.float32)
             labels = data["labels"]
-        except (OSError, ValueError, KeyError, EOFError) as exc:
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as exc:
             LOG.warning(
                 f"prototype cache: unreadable entry for {label!r}, "
                 f"re-encoding ({exc})"
@@ -195,17 +196,36 @@ class PrototypeCache:
         swallowed: the cache is a fast path, not a requirement for the
         registration to have succeeded.
         """
+        temporary = None
         try:
             path = self._path(label, lang)
             path.parent.mkdir(parents=True, exist_ok=True)
-            np.savez(
-                path,
-                key=np.array(key),
-                embeddings=embeddings,
-                labels=labels.astype(str),
-            )
+            # written beside the entry and renamed over it: a reader (the same
+            # label registered twice at once, on the legacy and the
+            # OVOS-INTENT-4 topic) or a restart never sees a half-written zip
+            handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.",
+                                            suffix=".tmp")
+            temporary = Path(name)
+            with os.fdopen(handle, "wb") as stream:
+                np.savez(
+                    stream,
+                    key=np.array(key),
+                    embeddings=embeddings,
+                    labels=labels.astype(str),
+                )
+            os.replace(temporary, path)
+            temporary = None
         except OSError as exc:
             LOG.warning(f"prototype cache: failed to persist entry for {label!r}: {exc}")
+        finally:
+            if temporary is not None:
+                # the cache is a fast path: a temporary file that cannot be
+                # removed must not fail the registration either
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError as exc:
+                    LOG.warning(f"prototype cache: failed to remove temporary file "
+                                f"{temporary} for {label!r}: {exc}")
 
     def remove(self, label: str, lang: Optional[str] = None) -> None:
         """Delete the cached entry for *label*, if any.

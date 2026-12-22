@@ -55,7 +55,7 @@ def _make_pipeline(extra_config=None, prebuilt_dir=None):
     fake_m2v.__version__ = "0.9.0"
     fake_m2v.StaticModel.from_pretrained.return_value = mock_embed_model
 
-    with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+    with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
          patch("ovos_m2v_pipeline.Configuration", return_value={}), \
          patch.dict(sys.modules, {"model2vec": fake_m2v}):
         from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -448,7 +448,9 @@ class TestPrebuiltDimensionMismatch(unittest.TestCase):
             cache_key = compute_cache_key(
                 "fake-embed-model", "0.9.0",
                 {"k": None, "strategy": "max_over_all",
-                 "max_expansions": MAX_ENTITY_EXPANSIONS},
+                 "max_expansions": MAX_ENTITY_EXPANSIONS,
+                 "free_slots": "dropped",
+                 "text": "word_sequence"},
                 samples, lang="en-US",
             )
             export_store(store, tmp, model_id="fake-embed-model",
@@ -464,7 +466,7 @@ class TestPrebuiltDimensionMismatch(unittest.TestCase):
             fake_m2v = MagicMock()
             fake_m2v.__version__ = "0.9.0"
             fake_m2v.StaticModel.from_pretrained.return_value = mock_embed_model
-            with patch("ovos_m2v_pipeline.StaticModelPipeline"), \
+            with patch("ovos_m2v_pipeline.model.StaticModelPipeline"), \
                  patch("ovos_m2v_pipeline.Configuration", return_value={}), \
                  patch.dict(sys.modules, {"model2vec": fake_m2v}):
                 from ovos_m2v_pipeline import Model2VecIntentPipeline
@@ -521,14 +523,16 @@ class TestPrebuiltIsNotAnAllowList(unittest.TestCase):
                          cache_keys={"ghost-skill:someone": compute_cache_key(
                              "fake-embed-model", "0.9.0",
                              {"k": None, "strategy": "max_over_all",
-                              "max_expansions": MAX_ENTITY_EXPANSIONS},
+                              "max_expansions": MAX_ENTITY_EXPANSIONS,
+                              "free_slots": "dropped",
+                              "text": "word_sequence"},
                              ["nuke the reactor"], lang="en-US")})
 
             p1 = _make_pipeline(prebuilt_dir=tmp)
 
         self.assertEqual(p1.intents, set())
         self.assertEqual(len(p1.prototype_store), 0)
-        candidates = list(p1._match_prototype("nuke the reactor"))
+        candidates = list(p1._matcher.candidates("nuke the reactor"))
         self.assertEqual(candidates, [])
 
     def test_stale_label_only_registered_sibling_is_matchable(self):
@@ -549,12 +553,16 @@ class TestPrebuiltIsNotAnAllowList(unittest.TestCase):
                 "test_skill:demo": compute_cache_key(
                     "fake-embed-model", "0.9.0",
                     {"k": None, "strategy": "max_over_all",
-                     "max_expansions": MAX_ENTITY_EXPANSIONS},
+                     "max_expansions": MAX_ENTITY_EXPANSIONS,
+                     "free_slots": "dropped",
+                     "text": "word_sequence"},
                     live_samples, lang="en-US"),
                 "ghost-skill:stale": compute_cache_key(
                     "fake-embed-model", "0.9.0",
                     {"k": None, "strategy": "max_over_all",
-                     "max_expansions": MAX_ENTITY_EXPANSIONS},
+                     "max_expansions": MAX_ENTITY_EXPANSIONS,
+                     "free_slots": "dropped",
+                     "text": "word_sequence"},
                     stale_samples, lang="en-US"),
             }
             export_store(store, tmp, model_id="fake-embed-model",
@@ -569,7 +577,7 @@ class TestPrebuiltIsNotAnAllowList(unittest.TestCase):
             np.sort(p1.prototype_store.unique_labels), ["test_skill:demo"])
         candidates = dict(
             (label, score) for _, label, score in
-            p1._match_prototype("nuke the reactor"))
+            p1._matcher.candidates("nuke the reactor"))
         self.assertNotIn("stale", candidates)
         self.assertEqual(len(p1.prototype_store), len(live_samples))
 
@@ -584,7 +592,9 @@ class TestPrebuiltIsNotAnAllowList(unittest.TestCase):
             cache_key = compute_cache_key(
                 "fake-embed-model", "0.9.0",
                 {"k": None, "strategy": "max_over_all",
-                 "max_expansions": MAX_ENTITY_EXPANSIONS},
+                 "max_expansions": MAX_ENTITY_EXPANSIONS,
+                 "free_slots": "dropped",
+                 "text": "word_sequence"},
                 samples, lang="en-US")
             export_store(store, tmp, model_id="fake-embed-model",
                          model2vec_version="0.9.0",

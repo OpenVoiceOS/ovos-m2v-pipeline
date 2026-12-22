@@ -3,6 +3,33 @@
 Behavior changes since the last stable release, newest first. This file is
 reset at each stable release.
 
+## 0.36.0a2
+
+- A `models` entry can name the folder its language loads:
+  `{"pt": {"model": "OpenVoiceOS/ovos-m2v-intents-multilingual", "subfolder": "pt"}}`.
+  The entry's `subfolder` replaces the top-level `subfolder` and the int8
+  default for that language. A string entry loads as before.
+
+## 0.33.4a1
+
+- The second copy of a dual-emitted intent (ovos-workshop sends every intent
+  on `padatious:register_intent` and on `ovos.intent.register.template` with
+  the same samples) is recognised by its templates and entity values before
+  it is expanded, keyed and read from the prototype cache. Its context gates
+  and slots are still recorded. A detach or deregistration forgets the
+  registration, and a store emptied some other way is refilled by the next
+  registration.
+- A registration records its language in the store's language map instead of
+  rebuilding the map from every label, and its INFO line no longer prints the
+  store-wide prototype total (summing every pending chunk on each of a boot's
+  ~1,400 registrations). Both were quadratic over a boot.
+
+## 0.33.0a1
+
+In 0.33.0a1 and earlier, an intent's `.blacklist` phrases are kept for one language only. A skill registers each intent once per language, and the last registration replaces the phrases of the earlier ones. A registration with no phrases keeps the previous language's phrases. On a device that loads English and a secondary language, English input that contains a phrase from the English `.blacklist` still matches the intent at every tier, in both the classifier and the prototype pipeline. Phrases from the other language suppress the intent in English input instead. A phrase next to punctuation, such as `trailer.` or `music-video`, also does not occur.
+
+Fixed in the release after 0.33.0a1: phrases are kept per intent and per registration language, and the utterance language selects them by the same closest-language rule that selects prototypes. Utterance and phrase are compared as lowercase word sequences. Every punctuation or symbol character, the apostrophe and the hyphen included, divides two words, so `don't` compares as `don t` and `music-video` as `music video`. A phrase occurs only as a contiguous run of whole words (OVOS-INTENT-2 §4.3).
+
 ## 0.9.1a1
 
 In 0.9.1a1, when the `revision` config key is set, a failure to download the pinned snapshot (an unknown revision, or the Hub unreachable) escapes the deferred model loader before its retry path. The loader thread handle is never released, the failure counter stays at zero and no retry is armed, so every later load attempt reports the model as unavailable and intent matching stays dead until the process restarts. No log line reports the cause.
@@ -21,14 +48,11 @@ Fixed in 0.9.2a1: the snapshot resolution runs inside the loader's retry path, s
   a different model per language without setting `model` outright; it is
   matched against the full locale first, then the primary language subtag,
   and is only consulted when `model` is unset.
-  `OpenVoiceOS/ovos-m2v-intents-en` is a smaller (16 MB), English-only
-  model from the same roster; it is not the default (nor wired into any
-  built-in per-language table) purely to keep that table small, since its
-  held-out accuracy is comparable to the multilingual model. It remains
-  available via `model` or `models["en"]` for deployments where the
-  smaller footprint is worth trading off broader language coverage.
-  Both models are frozen at dataset manifest `c6831002…` (pipeline commit
-  `173c1fe`) and will be refit after the Adapt → `.intent` refactors merge.
+  `OpenVoiceOS/ovos-m2v-intents-en` is an English-only model; it is not
+  the default (nor wired into any built-in per-language table) and is
+  available via `model` or `models["en"]`. Both repositories are trained
+  on `OpenVoiceOS/ovos-intents` `v7-preview2`; their model cards name the
+  revision of each earlier model.
 - `valid_labels` is no longer consulted in prototype mode. It is an
   allow-list drawn from a model manifest's frozen training vocabulary, and
   prototype labels are registered at runtime rather than trained into the

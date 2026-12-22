@@ -35,7 +35,7 @@ class TestLoadSharedModel(unittest.TestCase):
     def test_classifier_first_shares_its_embedding(self):
         pipeline, embedding = _fake_pipeline()
         fake_m2v = MagicMock()
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as smp, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as smp, \
              patch.dict(sys.modules, {"model2vec": fake_m2v}):
             smp.from_pretrained.return_value = pipeline
             self.assertIs(load_shared_model("/m", "classifier"), pipeline)
@@ -50,7 +50,7 @@ class TestLoadSharedModel(unittest.TestCase):
         fake_m2v = MagicMock()
         first = MagicMock(name="first-embedding")
         fake_m2v.StaticModel.from_pretrained.return_value = first
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as smp, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as smp, \
              patch.dict(sys.modules, {"model2vec": fake_m2v}):
             smp.from_pretrained.return_value = pipeline
             self.assertIs(load_shared_model("/m", "prototype"), first)
@@ -64,14 +64,14 @@ class TestLoadSharedModel(unittest.TestCase):
     def test_another_path_is_another_model(self):
         p1, _ = _fake_pipeline()
         p2, _ = _fake_pipeline()
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as smp:
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as smp:
             smp.from_pretrained.side_effect = [p1, p2]
             self.assertIs(load_shared_model("/a", "classifier"), p1)
             self.assertIs(load_shared_model("/b", "classifier"), p2)
         self.assertEqual(shared_model_stats(), {"models": 2, "loads": 2})
 
     def test_a_failed_load_caches_nothing(self):
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as smp:
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as smp:
             smp.from_pretrained.side_effect = OSError("no such model")
             with self.assertRaises(OSError):
                 load_shared_model("/m", "classifier")
@@ -86,7 +86,7 @@ class TestLowTier(unittest.TestCase):
         config.setdefault("model", "fake-model")
         pipeline, _ = _fake_pipeline()
         pipeline.classes_ = np.array([])
-        with patch("ovos_m2v_pipeline.StaticModelPipeline") as smp, \
+        with patch("ovos_m2v_pipeline.model.StaticModelPipeline") as smp, \
              patch("ovos_m2v_pipeline.Configuration", return_value={}):
             smp.from_pretrained.return_value = pipeline
             return Model2VecIntentPipeline(bus=FakeBus(), config=config)

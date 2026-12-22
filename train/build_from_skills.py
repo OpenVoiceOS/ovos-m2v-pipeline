@@ -51,10 +51,13 @@ more than case and stay distinct.
 import argparse
 import collections
 import json
+import posixpath
 import re
+import shutil
 import string
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -66,6 +69,7 @@ import typed_slots
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import skill_labels  # noqa: E402
+import source_refs  # noqa: E402
 from build_eval import read_gold  # noqa: E402  (the one gold reader)
 
 #: A locale directory: an ISO subtag, optionally with a script and a region.
@@ -149,15 +153,53 @@ def git(repo: Path, *args: str) -> str:
                           capture_output=True, text=True, check=True).stdout
 
 
-def tree(repo: Path, rev: str):
-    return git(repo, "ls-tree", "-r", "--name-only", rev).split("\n")
-
-
 def show(repo: Path, rev: str, path: str) -> str:
     try:
         return git(repo, "show", f"{rev}:{path}")
     except subprocess.CalledProcessError:
         return ""
+
+
+#: git's mode for a symbolic link. Its blob is the link's target path.
+SYMLINK_MODE = "120000"
+
+
+def tree_modes(repo: Path, rev: str) -> dict:
+    """Every path at *rev* mapped to its git mode, spelled as `tree` spells it."""
+    modes = {}
+    for line in git(repo, "ls-tree", "-r", rev).split("\n"):
+        if line:
+            meta, path = line.split("\t", 1)
+            modes[path] = meta.split(" ", 1)[0]
+    return modes
+
+
+def read_resource(repo: Path, rev: str, path: str, modes: dict) -> str:
+    """The text of *path* at *rev*, with symbolic links followed.
+
+    `git show` of a link returns the link's target, so a link read as a file
+    turns `../vocab/pokemon.voc` into a slot value and ships it in a row. A
+    skill loads the file the link points at, so that file is read instead, at
+    the same revision. A link that leaves the repository, points at nothing,
+    or loops refuses the build: the revision does not carry what the skill
+    would load.
+    """
+    hops = []
+    while modes.get(path) == SYMLINK_MODE:
+        hops.append(path)
+        target = show(repo, rev, path)
+        resolved = posixpath.normpath(
+            posixpath.join(posixpath.dirname(path), target))
+        if resolved not in modes:
+            where = ("outside the repository"
+                     if posixpath.isabs(target) or resolved.split("/")[0] == ".."
+                     else "to a path the revision does not carry")
+            raise SystemExit(
+                f"{repo.name}@{rev}: {hops[0]} links {where} ({target})")
+        if resolved in hops:
+            raise SystemExit(f"{repo.name}@{rev}: {hops[0]} is a symlink loop")
+        path = resolved
+    return show(repo, rev, path)
 
 
 def normalize_utterance(text: str) -> str:
@@ -219,7 +261,8 @@ def read_skill(repo: Path, rev: str, repo_name: str, stats: collections.Counter,
     skill_id = skill_labels.skill_id_from_repo(repo, rev, repo_name)
     if not skill_labels.declares_skill_id(repo, rev):
         stats["skill_id_assumed_from_repo_name"] += 1
-    for path in tree(repo, rev):
+    modes = tree_modes(repo, rev)
+    for path in modes:
         if not path or path.split("/")[0] in {"test", "tests"}:
             continue
         m = RESOURCE.match(path)
@@ -236,7 +279,9 @@ def read_skill(repo: Path, rev: str, repo_name: str, stats: collections.Counter,
             # the loader relies on, and the fallback that rescues its gold
             # rows would otherwise hide it.
             violations.add(f"{repo_name}: {name}.{kind}")
-        body = show(repo, rev, path)
+        if modes[path] == SYMLINK_MODE:
+            stats["resource_read_through_a_symlink"] += 1
+        body = read_resource(repo, rev, path, modes)
         values = [l.strip() for l in body.splitlines()
                   if l.strip() and not l.strip().startswith("#")]
         if kind == "intent":
@@ -273,6 +318,24 @@ def read_skill(repo: Path, rev: str, repo_name: str, stats: collections.Counter,
                     stats["resource_value_bare_alternation_split"] += 1
                 existing.extend(v for v in alternatives if v not in existing)
     return templates, hints, keywords
+
+
+def _word_after(sentence: str, slot: str) -> str:
+    """The word written right after `{slot}` in *sentence*, or ""."""
+    match = re.search(r"\{" + re.escape(slot) + r"\}\s+(\w+)", sentence,
+                      flags=re.IGNORECASE)
+    return match.group(1) if match else ""
+
+
+def _word_before(sentence: str, slot: str) -> str:
+    """The word written right before `{slot}` in *sentence*, or "".
+
+    An elided word joined to the slot counts as the word: "d'" in
+    "després d'{offset}".
+    """
+    match = re.search(r"([^\s{}]+)\s*\{" + re.escape(slot) + r"\}", sentence,
+                      flags=re.IGNORECASE)
+    return match.group(1) if match else ""
 
 
 def fill(template: str, hints: dict, keywords: dict, stats: collections.Counter,
@@ -316,12 +379,29 @@ def fill(template: str, hints: dict, keywords: dict, stats: collections.Counter,
         # placeholder teaches a surface the runtime never produces. A type
         # with no generator for this language drops the sentence rather than
         # filling it with another language's words.
-        typed_here = {n: slot_types[n] for n in slots if n in slot_types}
+        # Sorted: `slots` is a set, so its order follows the hash seed, and a
+        # template with two typed slots would fill them in a different order
+        # on every run, writing the same rows in a different order.
+        typed_here = {n: slot_types[n] for n in sorted(slots) if n in slot_types}
         if typed_here:
-            values = {n: typed_slots.values_for(t, lang)
+            # The word after a number slot can fix which numbers fit it
+            # ("za 3 minuty", "za 5 minut"), so the sampler is told what it is.
+            # The word before it can join with the number ("dunha hora",
+            # "d'una hora"), which a separate slot cannot write.
+            after = {n: _word_after(s, n) for n in typed_here}
+            before = {n: _word_before(s, n) for n in typed_here}
+            values = {n: typed_slots.values_for(t, lang, after[n], before[n])
                       for n, t in typed_here.items()}
             if not all(values.values()):
-                stats["sentence_dropped_no_typed_values_for_this_language"] += 1
+                if any(typed_slots.never_after_a_number(lang, after[n])
+                       for n, t in typed_here.items() if t == "number"):
+                    stats["sentence_dropped_noun_never_follows_a_number"] += 1
+                elif any(typed_slots.emptied_by_the_word_before(
+                             lang, after[n], before[n])
+                         for n, t in typed_here.items() if t == "number"):
+                    stats["sentence_dropped_number_joins_the_word_before"] += 1
+                else:
+                    stats["sentence_dropped_no_typed_values_for_this_language"] += 1
                 continue
             partials = [s]
             for name, produced in values.items():
@@ -376,6 +456,37 @@ def fill(template: str, hints: dict, keywords: dict, stats: collections.Counter,
     return out
 
 
+class RowsOnDisk:
+    """A re-readable view of the streamed corpus.
+
+    The builder used to hold every row in a list, then build a second full
+    list for the dedup and a third for the gold-overlap removal, so its peak
+    scaled with rows: measured 2.12 GB at 2.24M rows, and killed at the
+    4.0 GiB cgroup ceiling at 4.46M (T-6737). Rows go to disk instead.
+
+    The three counters below read the FINISHED corpus, and one of them,
+    count_ambiguous_rows, iterates it twice. Re-opening the file on each
+    __iter__ leaves all three unchanged. That matters more than saving the
+    second read: a counter rewritten to one pass is a counter whose agreement
+    with the old build would have to be argued instead of measured.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._len = None
+
+    def __iter__(self):
+        with self.path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    yield json.loads(line)
+
+    def __len__(self):
+        if self._len is None:
+            self._len = sum(1 for _ in self)
+        return self._len
+
+
 def count_leftover_template_syntax(rows) -> int:
     """Written rows that still carry template syntax other than `{slot}`.
 
@@ -406,6 +517,139 @@ def count_rows_with_an_unfilled_slot(rows) -> int:
     return sum(1 for row in rows if re.search(r"\{[^}]+\}", row["utterance"]))
 
 
+#: A typed slot as the resource writes it: `{number:offset}`
+#: (OVOS-INTENT-1 5.6).
+TYPED_SLOT = re.compile(r"\{\s*([A-Za-z_][\w-]*)\s*:\s*([A-Za-z_][\w-]*)\s*\}")
+
+
+def typed_slot_placeholders(rows):
+    """Rows whose own typed slot survived into the utterance, with a sample.
+
+    A typed slot is `{number:offset}` in the resource, and `expand` strips
+    the type, so an unfilled one reaches a finished row as `{offset}` -- the
+    same shape an UNTYPED slot leaves behind legitimately (INTENT-1 5.4).
+    That is why `train_rows_with_an_unfilled_slot` cannot be read as this
+    number: 43,502 en-US rows of v6.1 carry a brace on purpose, and a typed
+    placeholder would sit inside that figure unseen.
+
+    So the type is read back from the row's own template, which keeps the
+    colon form, and only a brace the template wrote as typed counts. The
+    read is this module's own regex and NOT `declared_slot_types`, on
+    purpose: the filler asks that function which slots are typed, and a gate
+    that asks the same question cannot catch the answer coming back empty --
+    which is exactly the failure that puts a placeholder in a row. A literal
+    `{number:offset}` in an utterance counts too: it means the type prefix
+    was never stripped.
+    """
+    cache = {}
+    hits = []
+    for row in rows:
+        template = row.get("template", "")
+        if template not in cache:
+            cache[template] = {name.lower() for _, name
+                               in TYPED_SLOT.findall(template)}
+        typed = cache[template]
+        for name in re.findall(r"\{([^}]+)\}", row["utterance"]):
+            bare = name.split(":")[-1].strip().lower()
+            if ":" in name or bare in typed:
+                hits.append(f'{row["lang"]} {row["label"]}: {row["utterance"]}')
+                break
+    return hits
+
+
+def _words_around_a_number(template: str) -> list:
+    """(word before, word after) for each number slot of a template.
+
+    Alternation punctuation is stripped, so "(després de|abans de)
+    {number:offset}" gives "de", the word `fill` sees once the template is
+    expanded.
+    """
+    return [(before.strip("()[]|"), after) for before, after in re.findall(
+        r"([^\s{}]*)\s*\{number[^}]*\}\s*[(\[]?(\w*)", template)]
+
+
+def typed_slot_template_losses(outcomes: list):
+    """Typed-slot templates that produced no row, split by what explains it.
+
+    *outcomes* holds one `(lang, slot_types, template, rows)` entry per
+    template the expander accepted, where the types are read from the
+    template by `TYPED_SLOT`, not asked of `typed_slots`: a gate that asks
+    the sampler whether it has values cannot see the sampler coming back
+    empty.
+
+    A template with no row is explained by a language gap: one of its types
+    produced no row from any template in that language, which is the
+    documented answer for a language with no generator. One empty type is
+    enough, because `fill` drops a sentence when any of its typed slots has
+    no values. Two shapes have no such explanation and are refused. A type
+    that produced no row in ANY language is a parser that is absent or
+    broken, because number has digits in every language and the other types
+    have English. A template with no row in a language where every one of
+    its types filled other templates lost its rows to something other than
+    the language.
+
+    A template whose number slot is followed by a noun form no number can
+    stand before ("3 часы") has no grammatical row at all. It is reported
+    apart, as a defect of the template rather than of the sampler.
+
+    A template whose number slot follows a word no remaining surface can
+    stand after as a separate word (Catalan "després de {number} hora",
+    where only "un", "una" and "1" fit the noun and all three elide) is
+    reported apart for the same reason, but only when that word is what
+    empties the slot: the same slot without it must have numbers.
+
+    A template carrying a type the runtime does not bind is never sampled by
+    design and is left out of both.
+    """
+    skipped = typed_slots.unresolvable()
+    producing = collections.defaultdict(set)
+    for lang, slot_types, _, rows in outcomes:
+        if rows:
+            for slot_type in slot_types:
+                producing[slot_type].add(lang)
+    gaps, unexplained, never, joined, dead_types = [], [], [], [], set()
+    for lang, slot_types, template, rows in outcomes:
+        if rows or slot_types & skipped:
+            continue
+        entry = f"{'+'.join(sorted(slot_types))} {template}"
+        dead = {t for t in slot_types if not producing[t]}
+        if "number" in slot_types and any(
+                typed_slots.never_after_a_number(lang, word)
+                for word in re.findall(r"\{[^}]+\}\s+(\w+)", template)):
+            never.append(f"{lang} {entry}")
+        elif "number" in slot_types and any(
+                typed_slots.emptied_by_the_word_before(lang, after, before)
+                for before, after in _words_around_a_number(template)):
+            joined.append(f"{lang} {entry}")
+        elif dead:
+            dead_types |= dead
+            unexplained.append(entry)
+        elif any(lang not in producing[t] for t in slot_types):
+            gaps.append(entry)
+        else:
+            unexplained.append(entry)
+    return (sorted(dead_types), sorted(set(unexplained)), sorted(set(gaps)),
+            sorted(set(never)), sorted(set(joined)))
+
+
+#: A resource path in a row: a relative path or a resource file name. A value
+#: shaped like this was read from a file's metadata, not from its lines.
+RESOURCE_PATH = re.compile(r"\.\./|\.(?:voc|entity|intent|dialog)\b")
+
+
+def rows_with_a_resource_path(rows):
+    """Rows whose utterance carries a path, with a sample.
+
+    The shape a symbolic link leaves when it is read as a file: the link's
+    target becomes the slot value, and the row reads "battle between
+    ../vocab/pokemon.voc and ../vocab/pokemon.voc". It reads the finished
+    rows rather than the link handling, so a reader that stops following
+    links is caught whatever the reason.
+    """
+    return [f'{row["lang"]} {row["label"]}: {row["utterance"]}'
+            for row in rows if RESOURCE_PATH.search(row["utterance"])]
+
+
 def count_ambiguous_rows(rows) -> int:
     """Rows whose locale and utterance carry a label another row disagrees on.
 
@@ -423,31 +667,143 @@ def count_ambiguous_rows(rows) -> int:
                if (row["lang"], row["utterance"]) in conflicted)
 
 
+def load_label_ledger(path: Path) -> dict:
+    """Read the label ledger: the baseline label set and every change to it.
+
+    A bare count cannot tell a label that left on purpose from a label whose
+    resource was deleted by mistake, and the only repair a bare count offers
+    is to lower the floor, which deletes the signal the floor exists to
+    raise. The ledger replaces the count with a list. It holds the label set
+    of the last published corpus, every label the skills' heads remove from
+    that set with the reason it left, and every label they add. The floor is
+    derived from those three numbers and never typed.
+
+    Every removal names a reason. A removal that folds one label into another
+    names the surviving label under ``merged_into``; once the removal takes
+    effect, that survivor must be in the corpus, or the fold moved the
+    phrasings nowhere. A removal of a label with no survivor says
+    ``merged_into: null`` and says in its reason where the phrasings went.
+    """
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    baseline = doc["baseline"]
+    names = baseline["labels"]
+    labels = set(names)
+    if len(labels) != len(names):
+        raise SystemExit(f"{path}: the baseline label list repeats a label")
+    if len(labels) != baseline["labels_trained"]:
+        raise SystemExit(
+            f"{path}: the baseline lists {len(labels)} labels and claims "
+            f"{baseline['labels_trained']}")
+    removed, added = {}, {}
+    for entry in doc.get("removed") or []:
+        label = entry["label"]
+        if label not in labels:
+            raise SystemExit(
+                f"{path}: removed entry {label} is not a baseline label, so "
+                f"there is nothing for it to remove")
+        if not (entry.get("reason") or "").strip():
+            raise SystemExit(f"{path}: removed entry {label} has no reason")
+        if "merged_into" not in entry:
+            raise SystemExit(
+                f"{path}: removed entry {label} does not say which label the "
+                f"phrasings went to (use `merged_into: null` for none)")
+        removed[label] = entry
+    for entry in doc.get("added") or []:
+        label = entry["label"]
+        if label in labels:
+            raise SystemExit(
+                f"{path}: added entry {label} is already a baseline label")
+        if not (entry.get("reason") or "").strip():
+            raise SystemExit(f"{path}: added entry {label} has no reason")
+        added[label] = entry
+    return {
+        "path": str(path),
+        "corpus": baseline.get("corpus"),
+        "baseline_labels": labels,
+        "baseline_count": baseline["labels_trained"],
+        "removed": removed,
+        "added": added,
+        "min_labels": baseline["labels_trained"] - len(removed) + len(added),
+    }
+
+
+def check_label_ledger(ledger: dict, labels_trained: set) -> dict:
+    """Compare the built label set against the ledger, name by name.
+
+    The ledger may lead the heads: an entry may be written while the change
+    is under review. So a removal that has not happened yet and an addition that has not arrived yet are reported and
+    are not failures. A loss nobody wrote down is the failure, because it is
+    the one a count would have hidden.
+
+    The floor is the size of the expected label set, and that set is built
+    by name from the changes that HAVE taken effect at these heads: a listed
+    removal counts only once its label is gone, a listed addition only once
+    its label is here. A floor derived from the whole ledger instead would
+    count a listed addition that has not arrived and so raise the bar the
+    corpus must clear before the label that raises it exists, which fails a
+    build the ledger promises is safe.
+    """
+    lost = ledger["baseline_labels"] - labels_trained
+    gained = labels_trained - ledger["baseline_labels"]
+    removals_applied = set(ledger["removed"]) - labels_trained
+    additions_arrived = set(ledger["added"]) & labels_trained
+    expected = (ledger["baseline_labels"] - removals_applied) | additions_arrived
+    orphaned = sorted(
+        entry["merged_into"] for label, entry in ledger["removed"].items()
+        if label in lost and entry["merged_into"]
+        and entry["merged_into"] not in labels_trained)
+    return {
+        "ledger": ledger["path"],
+        "baseline_corpus": ledger["corpus"],
+        "baseline_labels": ledger["baseline_count"],
+        "min_labels_derived": len(expected),
+        "min_labels_if_every_listed_change_lands": ledger["min_labels"],
+        "labels_lost_against_baseline": sorted(lost),
+        "labels_gained_against_baseline": sorted(gained),
+        "labels_lost_and_unlisted": sorted(lost - set(ledger["removed"])),
+        "labels_gained_and_unlisted": sorted(gained - set(ledger["added"])),
+        "listed_removals_not_yet_applied":
+            sorted(set(ledger["removed"]) & labels_trained),
+        "listed_additions_not_yet_arrived":
+            sorted(set(ledger["added"]) - labels_trained),
+        "merge_targets_missing_from_the_corpus": orphaned,
+    }
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sources", default="train/sources.yaml")
     ap.add_argument("--workspace", default=None)
     ap.add_argument("--out", required=True)
     ap.add_argument("--dry-run", action="store_true")
+    # Every skill is read at its branch head, resolved when the build starts
+    # and recorded in manifest.json under source_refs. --from-manifest reads
+    # each skill at the commit an earlier manifest recorded instead, which is
+    # how a published corpus is rebuilt byte for byte.
+    ap.add_argument("--from-manifest", default=None,
+                    help="manifest.json of an earlier build: read every skill "
+                         "at the commit it recorded instead of its branch head")
+    ap.add_argument("--no-fetch", dest="fetch", action="store_false",
+                    help="resolve each branch from the clone's own "
+                         "remote-tracking ref instead of fetching it first")
     # Floors rather than an equality: the corpus grows as skills gain
-    # resources, and it must never quietly shrink. Both numbers move the
+    # resources, and it must never quietly shrink. The number moves the
     # moment the expansion step starts discarding templates again, which is
     # the failure this build already had once and which no count revealed.
-    # Measured at the pins in train/sources.yaml: 235 labels trained (dev
-    # measured 227). Folds remove labels: date-time, randomness, wallpapers
-    # and pokepedia renamed their resources to underscored base names,
-    # volume and weather consolidated several intents into slot intents,
-    # and the it-IT count file lost its capital. The new pokepedia pin and
-    # the skill_refs that were missing add more labels than the folds
-    # remove, so the net count goes up and the floor goes up with it.
-    # 233 after the OVOS-INTENT-2 2 rename wave re-pin: ovos-skill-alerts#216
-    # merged DeleteTodoEntries and QueryTodoEntries into their list-kind
-    # siblings, so two labels leave and every other rename is one to one
-    # (measured: 235 labels at the old pins, 233 at the new, 29 removed,
-    # 27 added).
-    # 232 after the gold-skill pin move: ovos-skill-moviemaster#79 dropped the
-    # dead movie_information and movie_production intents on purpose.
-    ap.add_argument("--min-labels", type=int, default=232)
+    #
+    # The label floor is not typed. It is the size of the expected label
+    # set, built by name from train/labels.yaml: the label set of the last
+    # published corpus, minus the listed removals that have taken effect at
+    # these heads, plus the listed additions that have arrived. The ledger
+    # may lead the heads, so a change it lists but the heads do not carry yet
+    # moves the floor by nothing. A loss the ledger does not list fails the
+    # build whatever the count says, so the floor can no longer be satisfied
+    # by a hand-lowered number, and a loss can no longer hide inside a net
+    # count that a gain holds up. --min-labels stays as an override for a
+    # stricter floor only: a value below the derived one is refused. That
+    # refusal reads the built corpus, so it lands with the other gates and
+    # not at the command line.
+    ap.add_argument("--labels", default="train/labels.yaml")
+    ap.add_argument("--min-labels", type=int, default=None)
     # Measured on the same tree: 53 distinct locale directories folded to 52
     # once fa-ir/fa-IR merged under OVOS-INTENT-2 2's case-insensitive tag
     # comparison. The prior floor of 53 counted that pair twice.
@@ -472,210 +828,403 @@ def main() -> int:
     ap.add_argument("--max-noncompliant-base-names", type=int, default=None)
     args = ap.parse_args()
 
+    ledger = load_label_ledger(Path(args.labels))
+
     cfg = yaml.safe_load(Path(args.sources).read_text(encoding="utf-8"))
     ws = Path(args.workspace or cfg["workspace"]).expanduser()
+    recorded = (source_refs.recorded_refs(Path(args.from_manifest))
+                if args.from_manifest else None)
+    resolved = source_refs.resolve(cfg, ws, fetch=args.fetch, recorded=recorded,
+                                   git_sources=False)
     refs = cfg["skill_refs"]["refs"]
 
     stats = collections.Counter()
-    train, test = [], []
+    test = []
     labels_trained, labels_scored = set(), set()
     labels_with_templates = set()
     no_gold, no_resources = [], []
+    gold_without_intents = {}
     violations = set()
     dropped_templates = []
 
-    for key, rev in sorted(refs.items()):
-        repo, repo_name = ws / key, key.rsplit("/", 1)[-1]
-        if not repo.is_dir():
-            stats["skill_missing_clone"] += 1
-            continue
-        templates, hints, keywords = read_skill(repo, rev, repo_name, stats,
-                                                violations, dropped_templates)
-        if not templates:
-            no_resources.append(repo_name)
-        for _, label, _ in templates:
-            labels_with_templates.add(label)
-        for lang, label, template in templates:
-            for sentence in fill(template, hints.get(lang, {}),
-                                 keywords.get(lang, {}), stats, lang):
-                train.append({"lang": lang, "label": label,
-                              "utterance": sentence, "source": f"skill:{repo_name}",
-                              "template": template})
-                labels_trained.add(label)
-        # The gold side is read by build_eval.read_gold, the same reader the
-        # eval builder uses, and labelled by the same function as the train
-        # rows above. No spelling fallback: a gold label the train side does
-        # not carry is reported by the manifest and refused by the census.
-        gold = read_gold(repo, rev, repo_name, stats)
-        if not gold:
-            no_gold.append(repo_name)
-        for row in gold:
-            test.append(row)
-            labels_scored.add(row["label"])
+    # The rows go to disk as they are filled, in two passes, and the only
+    # structure that holds the whole corpus is the dedup key set. `scratch`
+    # is removed on every exit path including a refusal: the old builder
+    # created --out only after the floors passed, and half a corpus left
+    # where a reader expects a whole one is worse than none.
+    scratch = Path(tempfile.mkdtemp(prefix="m2v-build-"))
+    deduped_path = scratch / "deduped.jsonl"
+    train_path = scratch / "train.jsonl"
+    try:
+        # Pass 1: read each skill, fill its templates, drop duplicates, write.
+        # The repo loop keeps its order and still reads the skill before the
+        # gold, so `stats` gains its keys in the same order as before and the
+        # manifest stays comparable key for key with an older build.
+        seen = set()
+        # Counted locally and folded into `stats` after the loop, where the
+        # old builder's dedup pass created this key. The value is the same
+        # either way; the placement keeps the manifest comparable key for key
+        # and in order with a build from before this change.
+        duplicates = 0
+        typed_outcomes = []
+        with deduped_path.open("w", encoding="utf-8") as raw:
+            for key, rev in sorted(refs.items()):
+                repo, repo_name = ws / key, key.rsplit("/", 1)[-1]
+                if rev is None or not repo.is_dir():
+                    stats["skill_missing_clone"] += 1
+                    continue
+                templates, hints, keywords = read_skill(
+                    repo, rev, repo_name, stats, violations, dropped_templates)
+                if not templates:
+                    no_resources.append(repo_name)
+                for _, label, _ in templates:
+                    labels_with_templates.add(label)
+                for lang, label, template in templates:
+                    malformed = stats["template_would_not_expand"]
+                    sentences = fill(template, hints.get(lang, {}),
+                                     keywords.get(lang, {}), stats, lang)
+                    slot_types = frozenset(t.lower() for t, _
+                                           in TYPED_SLOT.findall(template))
+                    # A template the expander rejects is already counted
+                    # under its own cause and says nothing about a parser.
+                    if slot_types and stats["template_would_not_expand"] == malformed:
+                        typed_outcomes.append(
+                            (lang, slot_types,
+                             f"{repo_name} {lang}: {template}", len(sentences)))
+                    for sentence in sentences:
+                        key_seen = (label, lang, sentence.lower())
+                        if key_seen in seen:
+                            duplicates += 1
+                            continue
+                        seen.add(key_seen)
+                        raw.write(json.dumps(
+                            {"lang": lang, "label": label,
+                             "utterance": sentence,
+                             "source": f"skill:{repo_name}",
+                             "template": template},
+                            ensure_ascii=False) + "\n")
+                # The gold side is read by build_eval.read_gold, the same
+                # reader the eval builder uses, and labelled by the same
+                # function as the train rows above. No spelling fallback: a
+                # gold label the train side does not carry is reported by the
+                # manifest and refused by the census.
+                gold = read_gold(repo, rev, repo_name, stats)
+                if not gold:
+                    no_gold.append(repo_name)
+                if gold and not templates:
+                    # A skill that ships no .intent resource registers no
+                    # intent, so its gold rows cannot name one: a fallback
+                    # skill's rows name the dialog branch it speaks
+                    # (fallback-unknown's question, who_is, why_is). No
+                    # model can be trained toward such a label, so the rows
+                    # are counted here and kept out of the test side.
+                    gold_without_intents[repo_name] = len(gold)
+                    gold = []
+                for row in gold:
+                    test.append(row)
+                    labels_scored.add(row["label"])
+        del seen
+        # Guarded, because `Counter[k] += 0` CREATES the key. The old builder
+        # incremented once per duplicate, so a duplicate-free build carried no
+        # such key at all, and an unguarded fold would add
+        # `"train_duplicate_rows_removed": 0` to a manifest that never had it.
+        if duplicates:
+            stats["train_duplicate_rows_removed"] += duplicates
 
-    seen = set()
-    deduped = []
-    for row in train:
-        key = (row["label"], row["lang"], row["utterance"].lower())
-        if key in seen:
-            stats["train_duplicate_rows_removed"] += 1
-            continue
-        seen.add(key)
-        deduped.append(row)
-    train = deduped
+        # A gold sentence and an expansion of the same skill's own template
+        # are both somebody reaching for the obvious phrasing of the same
+        # intent, so they collide regardless of which file either was read
+        # from. Every training row that collides with a gold row -- match
+        # after lowercasing, whitespace collapse, and stripping edge
+        # punctuation, the same fold the runtime utterance normalizer applies
+        # before an intent engine matches -- is removed from the training
+        # side; the gold side is never touched. Measured, not assumed: the
+        # overlap under both comparisons and the templates the removal
+        # silences all go in the manifest.
+        gold_normalized = {normalize_utterance(r["utterance"]) for r in test}
+        gold_normalized_wide = {
+            normalize_utterance_punct_insensitive(r["utterance"])
+            for r in test}
 
-    # A gold sentence and an expansion of the same skill's own template are
-    # both somebody reaching for the obvious phrasing of the same intent, so
-    # they collide regardless of which file either was read from. Every
-    # training row that collides with a gold row -- match after lowercasing,
-    # whitespace collapse, and stripping edge punctuation, the same fold the
-    # runtime utterance normalizer applies before an intent engine matches
-    # -- is removed from the training side; the gold side is never touched.
-    # Measured, not assumed: the overlap under both comparisons and the
-    # templates the removal silences all go in the manifest.
-    gold_normalized = {normalize_utterance(r["utterance"]) for r in test}
-    gold_normalized_wide = {
-        normalize_utterance_punct_insensitive(r["utterance"]) for r in test}
-    templates_before = collections.defaultdict(set)
-    for row in train:
-        templates_before[row["template"]].add(row["label"])
-    train_gold_overlap = [
-        row for row in train
-        if normalize_utterance_punct_insensitive(row["utterance"])
-        in gold_normalized_wide]
-    train = [row for row in train
-             if normalize_utterance_punct_insensitive(row["utterance"])
-             not in gold_normalized_wide]
-    templates_after = {row["template"] for row in train}
-    silenced_templates = sorted(t for t in templates_before
-                                if t not in templates_after)
-    silenced_labels = sorted({label for t in silenced_templates
-                              for label in templates_before[t]})
-    # The overlap this fix removes may have been the only training rows a
-    # label had; re-derive labels_trained from what survives rather than
-    # from the pre-removal pass, or the manifest would call a label trained
-    # when its last row was just deleted.
-    labels_trained = {row["label"] for row in train}
-    train_gold_overlap_after = sum(
-        1 for row in train if normalize_utterance(row["utterance"]) in gold_normalized)
-    train_gold_overlap_after_punct_insensitive = sum(
-        1 for row in train
-        if normalize_utterance_punct_insensitive(row["utterance"])
-        in gold_normalized_wide)
+        # Pass 2: drop the rows that collide with a gold row. Only the
+        # per-template label map is held, which is one entry per distinct
+        # template rather than one per row.
+        templates_before = collections.defaultdict(set)
+        templates_after = set()
+        train_gold_overlap_count = 0
+        train_gold_overlap_after = 0
+        train_gold_overlap_after_punct_insensitive = 0
+        languages_train = set()
+        labels_trained = set()
+        with train_path.open("w", encoding="utf-8") as out_fh:
+            for row in RowsOnDisk(deduped_path):
+                templates_before[row["template"]].add(row["label"])
+                if normalize_utterance_punct_insensitive(
+                        row["utterance"]) in gold_normalized_wide:
+                    train_gold_overlap_count += 1
+                    continue
+                templates_after.add(row["template"])
+                # The overlap this fix removes may have been the only
+                # training rows a label had, so both sets are derived from
+                # what SURVIVES; deriving them from the pre-removal pass
+                # would call a label trained when its last row was just
+                # deleted.
+                labels_trained.add(row["label"])
+                languages_train.add(row["lang"])
+                # Both counters are re-measured on the surviving rows rather
+                # than asserted to be zero by construction: the filter and
+                # the check must be able to disagree, or the check proves
+                # nothing about the filter.
+                if normalize_utterance(row["utterance"]) in gold_normalized:
+                    train_gold_overlap_after += 1
+                if normalize_utterance_punct_insensitive(
+                        row["utterance"]) in gold_normalized_wide:
+                    train_gold_overlap_after_punct_insensitive += 1
+                out_fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        deduped_path.unlink()
+        train = RowsOnDisk(train_path)
+        silenced_templates = sorted(t for t in templates_before
+                                    if t not in templates_after)
+        silenced_labels = sorted({label for t in silenced_templates
+                                  for label in templates_before[t]})
+        del templates_before, templates_after
 
-    # A gold sentence naming a label no skill trains is two different
-    # findings wearing one shape, and they ask for opposite work. If the
-    # skill ships the intent and it produces no rows, the intent is starved
-    # of slot examples and the skill is fine. If the skill does not ship the
-    # intent at all, the gold row asserts a routing its own skill never
-    # supported -- either written wrong, or written before a rename nobody
-    # carried into the gold file.
-    scored_labels = {r["label"] for r in test}
-    starved = sorted(scored_labels & labels_with_templates - labels_trained)
-    unsupported = sorted(scored_labels - labels_with_templates)
+        # A gold sentence naming a label no skill trains is two different
+        # findings wearing one shape, and they ask for opposite work. If the
+        # skill ships the intent and it produces no rows, the intent is starved
+        # of slot examples and the skill is fine. If the skill does not ship the
+        # intent at all, the gold row asserts a routing its own skill never
+        # supported -- either written wrong, or written before a rename nobody
+        # carried into the gold file.
+        scored_labels = {r["label"] for r in test}
+        starved = sorted(scored_labels & labels_with_templates - labels_trained)
+        unsupported = sorted(scored_labels - labels_with_templates)
 
-    report = {
-        "train_rows": len(train),
-        "test_rows": len(test),
-        "labels_trained": len(labels_trained),
-        "labels_scored": len(labels_scored & labels_trained),
-        "labels_never_scored": len(labels_trained - labels_scored),
-        "languages_train": len({r["lang"] for r in train}),
-        "languages_test": len({r["lang"] for r in test}),
-        "train_gold_overlap_removed": len(train_gold_overlap),
-        "train_gold_overlap_after_fix": train_gold_overlap_after,
-        "train_gold_overlap_after_fix_punct_insensitive":
-            train_gold_overlap_after_punct_insensitive,
-        "templates_silenced": len(silenced_templates),
-        "templates_silenced_detail": silenced_templates,
-        "labels_with_a_silenced_template": silenced_labels,
-        # A row still carrying template syntax other than an unfilled `{slot}`
-        # is unusable, whatever the per-stage counters above say. This is the
-        # number that would have caught the shipped-alternation defect: it
-        # reads the finished corpus rather than trusting the builder's own
-        # account of its work.
-        "train_rows_with_leftover_template_syntax":
-            count_leftover_template_syntax(train),
-        # Both read the finished corpus. The per-stage counters under "stats"
-        # count sentences as the expander sees them, which is a different
-        # number and carries a different name.
-        "train_rows_with_an_unfilled_slot":
-            count_rows_with_an_unfilled_slot(train),
-        "train_rows_ambiguous_same_utterance_different_label":
-            count_ambiguous_rows(train),
-        "templates_dropped_for_a_bare_alternation": len(dropped_templates),
-        "templates_dropped_for_a_bare_alternation_detail":
-            sorted(dropped_templates),
-        "gold_flags_are_not_evidence": (
-            "every gold sentence in this fleet was written by a model, so the "
-            "machine_generated field is unreliable wherever it claims False "
-            "and is not read; needs_manual marks a row somebody meant a human "
-            "to check, and whether that check happened is unrecorded"),
-        "skills_without_gold": sorted(no_gold),
-        "skills_without_locale_resources": sorted(no_resources),
-        "noncompliant_base_names": len(violations),
-        "noncompliant_base_names_detail": sorted(violations),
-        "label_function": "train/skill_labels.py (no spelling fallback)",
-        "gold_labels_starved_of_slot_examples": starved,
-        "gold_labels_no_skill_supports": unsupported,
-        "stats": dict(stats),
-    }
-    print(json.dumps({k: v for k, v in report.items()
-                      if not isinstance(v, list)}, indent=2))
-    short = []
-    if report["labels_trained"] < args.min_labels:
-        short.append(
-            f"the corpus shrank to {report['labels_trained']} labels, floor "
-            f"{args.min_labels}: a template the expansion drops takes its "
-            f"label with it and no other count shows the loss")
-    if report["languages_train"] < args.min_languages:
-        short.append(
-            f"the corpus shrank to {report['languages_train']} languages, "
-            f"floor {args.min_languages}")
-    if report["test_rows"] < args.min_test_rows:
-        short.append(
-            f"the gold side shrank to {report['test_rows']} test rows, "
-            f"floor {args.min_test_rows}: a moved or renamed gold glob "
-            f"that matches nothing builds an overlap of zero by having "
-            f"nothing to overlap with, and no other count shows the loss")
-    if report["labels_scored"] < args.min_labels_scored:
-        short.append(
-            f"the gold side scores only {report['labels_scored']} labels, "
-            f"floor {args.min_labels_scored}")
-    if report["train_gold_overlap_after_fix"] != 0:
-        short.append(
-            f"{report['train_gold_overlap_after_fix']} training rows still "
-            f"match a gold utterance after the removal pass: the fix did "
-            f"not do what it claims")
-    if report["train_gold_overlap_after_fix_punct_insensitive"] != 0:
-        short.append(
-            f"{report['train_gold_overlap_after_fix_punct_insensitive']} "
-            f"training rows still match a gold utterance once edge "
-            f"punctuation is stripped, the fold the runtime normalizer "
-            f"applies before an intent engine ever compares the two: the "
-            f"fix did not do what it claims")
-    cap = args.max_noncompliant_base_names
-    if cap is not None and report["noncompliant_base_names"] > cap:
-        short.append(
-            f"{report['noncompliant_base_names']} resource base names break "
-            f"OVOS-INTENT-2 2, ceiling {cap}: the set may shrink as skills "
-            f"are renamed and must never gain a member")
-    if short:
-        for line in short:
-            print(f"[gate] {line}", file=sys.stderr)
-        return 1
-    if args.dry_run:
-        return 0
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    for name, rows in (("train.jsonl", train), ("test.jsonl", test)):
-        with (out / name).open("w", encoding="utf-8") as fh:
-            for row in rows:
+        # Name by name, not count against count: the ledger reads the finished
+        # label set and says which of its losses were written down.
+        ledger_report = check_label_ledger(ledger, labels_trained)
+        typed_placeholders = typed_slot_placeholders(train)
+        typed_dead, typed_lost, typed_gaps, typed_never, typed_joined = \
+            typed_slot_template_losses(typed_outcomes)
+        del typed_outcomes
+        path_rows = rows_with_a_resource_path(train)
+
+        # The floor is known only now: which listed changes took effect is a
+        # property of the built corpus, not of the ledger file. An override is
+        # allowed to raise it and refused below it.
+        floor_derived = ledger_report["min_labels_derived"]
+        if args.min_labels is None:
+            args.min_labels = floor_derived
+        elif args.min_labels < floor_derived:
+            print(f"--min-labels {args.min_labels} is below the floor "
+                  f"{floor_derived} that {args.labels} derives "
+                  f"({ledger['baseline_count']} baseline labels, "
+                  f"{len(ledger_report['listed_removals_not_yet_applied'])} of "
+                  f"{len(ledger['removed'])} listed removals still to apply, "
+                  f"{len(ledger_report['listed_additions_not_yet_arrived'])} of "
+                  f"{len(ledger['added'])} listed additions still to arrive). A "
+                  f"floor is lowered by listing the label that left and why, not "
+                  f"by typing a smaller number.", file=sys.stderr)
+            return 1
+
+        needs_manual = collections.Counter(r["lang"] for r in test
+                                           if r["needs_manual"])
+        report = {
+            "train_rows": len(train),
+            "test_rows": len(test),
+            # Miro's ruling: every gold sentence is model-written, so every one
+            # needs a human review, and needs_manual is a conscious decision
+            # rather than a defect. A row carrying it is a test row like any
+            # other; the flag travels with the row so a consumer can filter.
+            "test_rows_needs_manual": sum(needs_manual.values()),
+            "test_rows_needs_manual_per_language": dict(sorted(needs_manual.items())),
+            "labels_trained": len(labels_trained),
+            "labels_scored": len(labels_scored & labels_trained),
+            "labels_never_scored": len(labels_trained - labels_scored),
+            "languages_train": len(languages_train),
+            "languages_test": len({r["lang"] for r in test}),
+            "train_gold_overlap_removed": train_gold_overlap_count,
+            "train_gold_overlap_after_fix": train_gold_overlap_after,
+            "train_gold_overlap_after_fix_punct_insensitive":
+                train_gold_overlap_after_punct_insensitive,
+            "templates_silenced": len(silenced_templates),
+            "templates_silenced_detail": silenced_templates,
+            "labels_with_a_silenced_template": silenced_labels,
+            # A row still carrying template syntax other than an unfilled `{slot}`
+            # is unusable, whatever the per-stage counters above say. This is the
+            # number that would have caught the shipped-alternation defect: it
+            # reads the finished corpus rather than trusting the builder's own
+            # account of its work.
+            "train_rows_with_leftover_template_syntax":
+                count_leftover_template_syntax(train),
+            # Both read the finished corpus. The per-stage counters under "stats"
+            # count sentences as the expander sees them, which is a different
+            # number and carries a different name.
+            "train_rows_with_an_unfilled_slot":
+                count_rows_with_an_unfilled_slot(train),
+            # A typed slot is never a legitimate leftover: the runtime binds
+            # it by asking a parser, so a row carrying the placeholder teaches
+            # a surface no runtime produces. Counted apart from the brace
+            # count above, which an untyped slot fills legitimately.
+            "train_rows_with_a_typed_slot_placeholder": len(typed_placeholders),
+            "train_rows_with_a_typed_slot_placeholder_detail":
+                sorted(typed_placeholders)[:20],
+            # Read at fill time, before dedup and the gold removal, because
+            # the question is whether the parser produced anything at all.
+            "typed_slot_types_with_no_row_in_any_language": typed_dead,
+            "typed_slot_templates_with_no_row_unexplained": len(typed_lost),
+            "typed_slot_templates_with_no_row_unexplained_detail":
+                typed_lost[:50],
+            "typed_slot_templates_with_no_row_language_gap": len(typed_gaps),
+            "typed_slot_templates_with_no_row_language_gap_detail":
+                typed_gaps[:50],
+            "typed_slot_templates_with_no_row_noun_never_follows_a_number":
+                len(typed_never),
+            "typed_slot_templates_with_no_row_noun_never_follows_a_number_detail":
+                typed_never[:50],
+            "typed_slot_templates_with_no_row_number_joins_the_word_before":
+                len(typed_joined),
+            "typed_slot_templates_with_no_row_number_joins_the_word_before_detail":
+                typed_joined[:50],
+            "train_rows_with_a_resource_path": len(path_rows),
+            "train_rows_with_a_resource_path_detail": sorted(path_rows)[:20],
+            "train_rows_ambiguous_same_utterance_different_label":
+                count_ambiguous_rows(train),
+            "templates_dropped_for_a_bare_alternation": len(dropped_templates),
+            "templates_dropped_for_a_bare_alternation_detail":
+                sorted(dropped_templates),
+            "gold_flags_are_not_evidence": (
+                "every gold sentence in this fleet was written by a model, so the "
+                "machine_generated field is unreliable wherever it claims False "
+                "and is not read; needs_manual marks a row somebody meant a human "
+                "to check, and whether that check happened is unrecorded. Rows "
+                "carrying it are kept and scored, with the flag on the row"),
+            "skills_without_gold": sorted(no_gold),
+            "skills_without_locale_resources": sorted(no_resources),
+            "gold_rows_from_a_skill_with_no_intent_resource":
+                dict(sorted(gold_without_intents.items())),
+            "noncompliant_base_names": len(violations),
+            "noncompliant_base_names_detail": sorted(violations),
+            "label_function": "train/skill_labels.py (no spelling fallback)",
+            "label_ledger": ledger_report,
+            "gold_labels_starved_of_slot_examples": starved,
+            "gold_labels_no_skill_supports": unsupported,
+            "stats": dict(stats),
+            "source_refs": resolved,
+        }
+        print(json.dumps({k: v for k, v in report.items()
+                          if not isinstance(v, list)}, indent=2))
+        short = []
+        if ledger_report["labels_lost_and_unlisted"]:
+            short.append(
+                f"{len(ledger_report['labels_lost_and_unlisted'])} labels left "
+                f"the corpus and {args.labels} does not list them: "
+                f"{', '.join(ledger_report['labels_lost_and_unlisted'])}. Either "
+                f"the resource was dropped by mistake, which is a regression to "
+                f"fix in the skill, or it left on purpose, which is an entry in "
+                f"the ledger naming the reason and the label its phrasings went "
+                f"to. A net count hides this whenever a gain holds the total up")
+        if ledger_report["merge_targets_missing_from_the_corpus"]:
+            short.append(
+                f"a removal in {args.labels} folds a label into "
+                f"{', '.join(ledger_report['merge_targets_missing_from_the_corpus'])}"
+                f", and the corpus does not carry that label: the phrasings the "
+                f"fold moved are in no label at all")
+        if report["labels_trained"] < args.min_labels:
+            # Name what is missing. The old message named one cause -- a dropped
+            # template -- for every shortfall, which sent a reader hunting a loss
+            # that a pending addition had faked.
+            unlisted = ledger_report["labels_lost_and_unlisted"]
+            if unlisted:
+                why = (f"{len(unlisted)} baseline labels are gone and "
+                       f"{args.labels} does not list them: "
+                       f"{', '.join(unlisted[:5])}"
+                       f"{' and more' if len(unlisted) > 5 else ''}")
+            else:
+                why = ("every baseline label the ledger does not excuse is "
+                       "present, so the shortfall is in the labels this build "
+                       "gained and lost again, not in the baseline")
+            short.append(
+                f"the corpus shrank to {report['labels_trained']} labels, floor "
+                f"{args.min_labels} derived from {args.labels} "
+                f"({ledger['baseline_count']} baseline labels, "
+                f"{len(ledger_report['listed_removals_not_yet_applied'])} of "
+                f"{len(ledger['removed'])} listed removals still to apply, "
+                f"{len(ledger_report['listed_additions_not_yet_arrived'])} of "
+                f"{len(ledger['added'])} listed additions still to arrive): "
+                f"{why}")
+        if report["languages_train"] < args.min_languages:
+            short.append(
+                f"the corpus shrank to {report['languages_train']} languages, "
+                f"floor {args.min_languages}")
+        if report["test_rows"] < args.min_test_rows:
+            short.append(
+                f"the gold side shrank to {report['test_rows']} test rows, "
+                f"floor {args.min_test_rows}: a moved or renamed gold glob "
+                f"that matches nothing builds an overlap of zero by having "
+                f"nothing to overlap with, and no other count shows the loss")
+        if report["labels_scored"] < args.min_labels_scored:
+            short.append(
+                f"the gold side scores only {report['labels_scored']} labels, "
+                f"floor {args.min_labels_scored}")
+        if report["train_rows_with_a_typed_slot_placeholder"]:
+            short.append(
+                f"{report['train_rows_with_a_typed_slot_placeholder']} training "
+                f"rows still carry a typed slot as a placeholder, for example "
+                f"{sorted(typed_placeholders)[0]}: the runtime binds a typed "
+                f"slot by asking a parser, so the brace is a surface it never "
+                f"produces, and the unfilled-slot count cannot show this "
+                f"because an untyped slot fills that count legitimately")
+        if typed_lost:
+            short.append(
+                f"{len(typed_lost)} typed-slot templates produced no row and no "
+                f"language gap explains it, for example {typed_lost[0]}"
+                + (f"; the types {', '.join(typed_dead)} produced no row in any "
+                   f"language, which is a parser that is missing or broken"
+                   if typed_dead else ""))
+        if path_rows:
+            short.append(
+                f"{len(path_rows)} training rows carry a resource path, for "
+                f"example {sorted(path_rows)[0]}: a value was read from a "
+                f"file's link or name rather than from its lines")
+        if report["train_gold_overlap_after_fix"] != 0:
+            short.append(
+                f"{report['train_gold_overlap_after_fix']} training rows still "
+                f"match a gold utterance after the removal pass: the fix did "
+                f"not do what it claims")
+        if report["train_gold_overlap_after_fix_punct_insensitive"] != 0:
+            short.append(
+                f"{report['train_gold_overlap_after_fix_punct_insensitive']} "
+                f"training rows still match a gold utterance once edge "
+                f"punctuation is stripped, the fold the runtime normalizer "
+                f"applies before an intent engine ever compares the two: the "
+                f"fix did not do what it claims")
+        cap = args.max_noncompliant_base_names
+        if cap is not None and report["noncompliant_base_names"] > cap:
+            short.append(
+                f"{report['noncompliant_base_names']} resource base names break "
+                f"OVOS-INTENT-2 2, ceiling {cap}: the set may shrink as skills "
+                f"are renamed and must never gain a member")
+        if short:
+            for line in short:
+                print(f"[gate] {line}", file=sys.stderr)
+            return 1
+        if args.dry_run:
+            return 0
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        # train.jsonl is already written, row for row, in the scratch directory:
+        # move it instead of serialising every row a second time.
+        shutil.move(str(train_path), str(out / "train.jsonl"))
+        with (out / "test.jsonl").open("w", encoding="utf-8") as fh:
+            for row in test:
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-    (out / "manifest.json").write_text(
-        json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    return 0
-
+        (out / "manifest.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        return 0
+    finally:
+        # Removed whether the floors passed, refused, or the build raised.
+        shutil.rmtree(scratch, ignore_errors=True)
 
 if __name__ == "__main__":
     sys.exit(main())

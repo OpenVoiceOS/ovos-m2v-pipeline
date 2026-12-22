@@ -38,7 +38,7 @@ class _E2EBase(unittest.TestCase):
         cls.mock_model.predict_proba.return_value = np.array([[]])
 
         cls._patch = patch(
-            "ovos_m2v_pipeline.StaticModelPipeline.from_pretrained",
+            "ovos_m2v_pipeline.model.StaticModelPipeline.from_pretrained",
             return_value=cls.mock_model,
         )
         cls._patch.start()

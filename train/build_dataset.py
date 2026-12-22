@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Build the ovos-m2v-pipeline intent training corpus from pinned sources.
+"""Build the ovos-m2v-pipeline intent training corpus.
 
-Every source in ``sources.yaml`` names an immutable revision. Nothing here
-reaches for a branch tip: a git revision that the local clone does not carry,
-or a Hugging Face revision that no longer resolves, is a hard error rather
-than a silent substitution. The same manifest therefore always yields the
-same corpus.
+Every git source in ``sources.yaml`` names a repository and a branch, and is
+read at that branch's head, resolved once when the build starts
+(``source_refs``). The manifest records every commit it resolved under
+``revisions``, so a manifest names its corpus exactly. A Hugging Face source
+still names a dataset revision: those datasets are frozen exports with no
+branch that moves.
 
 Labels follow ``docs/labels.md``: ``<skill_id>:<intent_name>`` exactly as
 ``ovos_m2v_pipeline`` registers it at runtime.
@@ -37,6 +38,8 @@ from ovos_m2v_pipeline.slots import (
 )
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import source_refs  # noqa: E402
 
 #: A training row is one example, not a live registration -- an evenly
 #: strided sample of this many entity-filled variants per template is
@@ -68,14 +71,16 @@ LABEL_ALIASES = {
     "ovos-skill-ddg.openvoiceos:common_query": "common_query:common_query",
     "ovos-skill-confucius-quotes.openvoiceos:common_query": "ovos-skill-confucius-quotes.openvoiceos:who",
     "ovos-skill-fuster-quotes.openvoiceos:common_query": "ovos-skill-fuster-quotes.openvoiceos:who",
-    "ovos-skill-volume.openvoiceos:volume.mute.intent.toggle": "ovos-skill-volume.openvoiceos:volume.mute.toggle",
+    # ovos-skill-volume registers volume_mute_toggle, after its underscore
+    # rename. The key is the spelling the corpus still attests.
+    "ovos-skill-volume.openvoiceos:volume.mute.intent.toggle": "ovos-skill-volume.openvoiceos:volume_mute_toggle",
     "ovos-common-query-pipeline-plugin:search_fakewiki": "common_query:search_fakewiki",
     "ovos-ocp-pipeline-plugin:play": "ocp:play",
     "ovos-persona:ask": "persona:ask",
 
     # Renames and folds the corpora predate. Each left-hand side is a
     # spelling a skill registered before the Adapt-to-`.intent` migration or
-    # the unification wave; each right-hand side is what the pinned revision
+    # the unification wave; each right-hand side is what the skill's head
     # registers today. See docs/labels.md, "Renames, merges, and the
     # unification wave".
 
@@ -113,7 +118,8 @@ LABEL_ALIASES = {
 
     # ovos-skill-weather#243: the forecast and temperature families each fold
     # to one label, and is_hot/is_cold (#231's split of the older is_hot_cold
-    # Adapt intent) fold back together.
+    # Adapt intent) fold back together. ovos-skill-weather#316 then folded
+    # is_hot_or_cold into temperature.
     "ovos-skill-weather.openvoiceos:current_weather": "ovos-skill-weather.openvoiceos:weather",
     "ovos-skill-weather.openvoiceos:hourly_forecast": "ovos-skill-weather.openvoiceos:weather",
     "ovos-skill-weather.openvoiceos:daily_forecast": "ovos-skill-weather.openvoiceos:weather",
@@ -124,7 +130,8 @@ LABEL_ALIASES = {
     "ovos-skill-weather.openvoiceos:high_temperature": "ovos-skill-weather.openvoiceos:temperature",
     "ovos-skill-weather.openvoiceos:low_temperature": "ovos-skill-weather.openvoiceos:temperature",
     "ovos-skill-weather.openvoiceos:daily_temperature": "ovos-skill-weather.openvoiceos:temperature",
-    "ovos-skill-weather.openvoiceos:is_hot_cold": "ovos-skill-weather.openvoiceos:is_hot_or_cold",
+    "ovos-skill-weather.openvoiceos:is_hot_cold": "ovos-skill-weather.openvoiceos:temperature",
+    "ovos-skill-weather.openvoiceos:is_hot_or_cold": "ovos-skill-weather.openvoiceos:temperature",
 
     # ovos-skill-volume#137: the discrete level intents became one
     # {level}-slot intent. volume.max and volume.default are deliberately
@@ -136,10 +143,11 @@ LABEL_ALIASES = {
 
     # ovos-skill-alerts#197 and #204: the alias intents fold into their base
     # intent. CreateOcpAlarmAlt carried the wake-with-media phrasings, which
-    # #199 split out again as CreateAlarmAlt.
+    # #199 split out again as CreateAlarmAlt and #270 folded into
+    # create_alarm.
     "ovos-skill-alerts.openvoiceos:CreateReminderAlt": "ovos-skill-alerts.openvoiceos:create_reminder",
     "ovos-skill-alerts.openvoiceos:RescheduleAlertAlt": "ovos-skill-alerts.openvoiceos:reschedule_alert",
-    "ovos-skill-alerts.openvoiceos:CreateOcpAlarmAlt": "ovos-skill-alerts.openvoiceos:create_alarm_alt",
+    "ovos-skill-alerts.openvoiceos:CreateOcpAlarmAlt": "ovos-skill-alerts.openvoiceos:create_alarm",
     # CreateOcpAlarm is deliberately absent: of its 48 template lines, 37
     # are now CreateAlarm and the 11 "wake me up with ..." lines are now
     # CreateAlarmAlt, so one label cannot carry it.
@@ -219,6 +227,9 @@ def norm_lang(lang: str) -> str:
         return f"{base.lower()}-{region.upper()}"
     return lang.lower()
 _SLOT_RE = re.compile(r"\{[^}]*\}")
+#: Named slot, e.g. the `query` in `{query}` -- used to name the exact
+#: entity an unfilled row was missing, for `exclusions.json`.
+_SLOT_NAME_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
 
 def norm_intent(name: str) -> str:
@@ -244,9 +255,7 @@ def norm_skill(skill_id: str) -> str:
 
 def make_label(skill_id: str, intent: str) -> str:
     label = f"{norm_skill(skill_id)}:{norm_intent(intent)}"
-    label = LABEL_ALIASES.get(label, label)
-    # a skill renamed the intent file: train the name it registers now
-    return RENAMED_LABELS.get(label, label)
+    return LABEL_ALIASES.get(label, label)
 
 
 def family_of(label: str) -> str:
@@ -315,7 +324,7 @@ def expand_template(line: str, cap: int = 64):
 
 
 # -------------------------------------------------------------- registry ----
-# The pinned skill and pipeline refs are the ground truth for what labels can
+# The listed skill and pipeline repositories are the ground truth for what labels can
 # exist. A class the runtime cannot produce must never be trained.
 
 from skill_labels import skill_id_from_repo, _entry_point_from_setup  # noqa: E402,F401
@@ -392,7 +401,7 @@ def build_registry(cfg, ws):
     """Canonical labels, plus the lookup tables used to resolve corpus labels.
 
     Returns ``(labels, by_skill_fold, intents_by_skill)`` where ``labels`` is
-    the set of `skill_id:intent` the pinned refs actually register.
+    the set of `skill_id:intent` the resolved heads actually register.
     """
     labels = set()
     intents_by_skill = {}
@@ -445,21 +454,92 @@ def _entity_values(repo: Path, rev: str, path: str) -> List[str]:
     return values
 
 
-def collect_entities(cfg, ws) -> Dict[str, List[str]]:
-    """Entity value-sets attested by the pinned refs, keyed by entity name.
+def entities_for_lang(entities: Dict[str, Dict[str, List[str]]],
+                      lang: str) -> Dict[str, List[str]]:
+    """Values a row of *lang* may be filled from.
 
-    Mirrors ``Model2VecIntentPipeline.entities``: one flat, skill-agnostic
-    dict, exactly what the runtime accumulates from every skill's own
-    ``ENTITY_REGISTER`` calls. Feeds :func:`ovos_m2v_pipeline.slots.expand_entities`
-    so the corpus builder fills ``{slot}`` templates the same way the
-    runtime prototype pipeline does.
+    The language's own values, over the locale-less files that serve as the
+    fallback. A value another language attests is never borrowed: it yields a
+    sentence in neither language, which is worse for a corpus than a row that
+    keeps its placeholder and is dropped.
     """
-    entities: Dict[str, List[str]] = {}
+    merged = dict(entities.get("", {}))
+    merged.update(entities.get(lang, {}))
+    return merged
 
-    def add(name: str, values: List[str]):
+
+def fill_template(utterance: str, lang: str,
+                  entities: Dict[str, Dict[str, List[str]]]) -> List[str]:
+    """The fills of one template, from *lang*'s own values only.
+
+    This is the decision the whole change exists to make: the values handed to
+    `expand_entities` come from `entities_for_lang`, never from the pooled
+    dict. It is a module-level function so a test can reach it; as a closure
+    inside `main` the pooled behaviour could be put back with every test still
+    green.
+
+    `expand_entities` bounds one call at MAX_ENTITY_EXPANSIONS (2000), which
+    suits one live registration but not a corpus row: an entity with hundreds
+    of values would multiply the corpus by that count per row, per locale.
+    `TEMPLATE_FILL_CAP` takes an evenly strided sample instead, so the number
+    of fills per template is bounded and deterministic.
+    """
+    if "{" not in utterance:
+        return [utterance]
+    filled = expand_entities([utterance], entities_for_lang(entities, lang),
+                             record_oversample=True)
+    if len(filled) <= TEMPLATE_FILL_CAP:
+        return filled
+    step = (len(filled) - 1) / (TEMPLATE_FILL_CAP - 1)
+    return [filled[round(i * step)] for i in range(TEMPLATE_FILL_CAP)]
+
+
+def fill_templates_by_language(df, entities: Dict[str, Dict[str, List[str]]]):
+    """*df* with every template filled from its own row's language, exploded.
+
+    One row per fill on the way out. A row whose slot has no value in its own
+    language keeps the placeholder literal and is dropped by the caller, the
+    same treatment as any other unfilled slot.
+    """
+    df = df.assign(utterance=[fill_template(u, lang, entities) for lang, u
+                              in zip(df["lang"], df["utterance"])])
+    return df.explode("utterance", ignore_index=False)
+
+
+#: The locale directory an `.entity` file sits under. The subtag shape is
+#: checked here so a directory like `locale/vocab` cannot pass as a language.
+_ENTITY_LOCALE_RE = re.compile(r"(?:^|.*/)locale/([a-z]{2,3}(?:-[A-Za-z]{2,4})?)/", re.I)
+
+
+def entity_lang_of(path: str) -> str:
+    """The language a `.entity` path attests, or "" when it sits outside a
+    locale tree."""
+    m = _ENTITY_LOCALE_RE.match(path)
+    return norm_lang(m.group(1)) if m else ""
+
+
+def collect_entities(cfg, ws) -> Dict[str, Dict[str, List[str]]]:
+    """Entity value-sets attested by the resolved heads, per language.
+
+    A running pipeline holds one language's resources at a time, so its flat
+    ``Model2VecIntentPipeline.entities`` never mixes languages. The corpus
+    reads every locale of every skill at once, and pooling those into one dict
+    fills a Portuguese template with an English value -- a sentence no runtime
+    would ever produce and no speaker would say. Values are therefore kept
+    under the language whose locale directory attests them, with entity files
+    outside a locale tree collected under ``""`` as the fallback for a
+    language that registers nothing of its own.
+
+    Feeds :func:`ovos_m2v_pipeline.slots.expand_entities` one language at a
+    time, so the fill still matches what a live pipeline does for that
+    language.
+    """
+    entities: Dict[str, Dict[str, List[str]]] = {}
+
+    def add(lang: str, name: str, values: List[str]):
         if not values:
             return
-        bucket = entities.setdefault(name.lower(), [])
+        bucket = entities.setdefault(lang, {}).setdefault(name.lower(), [])
         seen = set(bucket)
         for v in values:
             if v not in seen and len(bucket) < MAX_ENTITY_EXPANSIONS:
@@ -472,7 +552,8 @@ def collect_entities(cfg, ws) -> Dict[str, List[str]]:
             if path.split("/")[0] in {"test", "tests"}:
                 continue
             if path.endswith(".entity"):
-                add(Path(path).stem, _entity_values(repo, rev, path))
+                add(entity_lang_of(path), Path(path).stem,
+                    _entity_values(repo, rev, path))
     for src in cfg["git_sources"]:
         if src["kind"] != "plugin_intents":
             continue
@@ -481,7 +562,8 @@ def collect_entities(cfg, ws) -> Dict[str, List[str]]:
         for path in git_ls(repo, src["revision"], entity_glob):
             if path.split("/")[0] in {"test", "tests"}:
                 continue
-            add(Path(path).stem, _entity_values(repo, src["revision"], path))
+            add(entity_lang_of(path), Path(path).stem,
+                _entity_values(repo, src["revision"], path))
     return entities
 
 
@@ -517,6 +599,11 @@ def resolve_label(label: str, registry, by_skill_fold, intents_by_skill, aliases
     """``(canonical_label, how)``; ``how`` is None when the label is exact."""
     if label in registry:
         return label, None
+    # a skill renamed or folded the intent: train the name the head registers,
+    # as the runtime routes it (see ovos_m2v_pipeline/renames.py)
+    renamed = RENAMED_LABELS.get(label)
+    if renamed in registry:
+        return renamed, "renamed"
     skill_id, _, intent = label.partition(":")
     resolved_skill = reduce_skill_id(skill_id, by_skill_fold, aliases)
     if resolved_skill is None:
@@ -560,8 +647,8 @@ def assert_rev(repo: Path, rev: str, src_id: str):
                        capture_output=True)
     if r.returncode:
         raise SystemExit(
-            f"[{src_id}] pinned revision {rev} is not present in {repo}. "
-            f"Fetch the repo, or the pin in sources.yaml is wrong.")
+            f"[{src_id}] revision {rev} is not present in {repo}. "
+            f"Fetch the repo.")
 
 
 def lang_from_name(name: str, default: str) -> str:
@@ -744,9 +831,10 @@ def read_golden(cfg, ws, rows, stats):
             if not line:
                 continue
             d = json.loads(line)
+            # Counted, never dropped: every gold sentence is model-written,
+            # and Miro's ruling is that needs_manual is a conscious decision.
             if d.get("needs_manual"):
                 stats["golden_needs_manual"] += 1
-                continue
             if not d.get("intent_label"):
                 # fallback-skill corpora assert a dialog, not an intent
                 stats["golden_no_intent"] += 1
@@ -763,9 +851,9 @@ def read_golden(cfg, ws, rows, stats):
         return n
 
     # The hand-kept shared fleet file is retired: the skills' own golden
-    # files at the pins are the only gold source (train/build_eval.py).
+    # files at their heads are the only gold source (train/build_eval.py).
     if "shared" in g:
-        # retired: the skills' own golden files at the pins are the only gold
+        # retired: the skills' own golden files at their heads are the only gold
         # source (train/build_eval.py); a config that still names the fleet
         # file is counted and the file is not read.
         stats["golden_shared_ignored"] = 1
@@ -793,7 +881,8 @@ def sha256_file(path: Path) -> str:
 #: Files a dataset build writes to `--out`; the exact set `push_dataset`
 #: uploads to the Hub, additively, one commit per file.
 DATASET_FILES = ("train.parquet", "train.jsonl", "test.parquet", "test.jsonl",
-                 "labels.json", "manifest.json", "README.md")
+                 "labels.json", "manifest.json", "README.md",
+                 "exclusions.json")
 
 #: A language is only counted as covered when this many skills contribute
 #: rows to it. One skill's templates translated into a language says the
@@ -914,7 +1003,7 @@ def write_dataset_card(out: Path, report: dict) -> None:
         "## What is not here",
         "",
         f"{report['dropped_unresolved_labels']:,} rows were dropped because "
-        "their label names an intent no pinned skill registers any more — a "
+        "their label names an intent no listed skill registers any more — a "
         "rename or a removal the corpus predates. "
         f"{report['dropped_rare_labels']['labels']} further labels fell below "
         "the minimum rows per label and were dropped whole.",
@@ -929,10 +1018,10 @@ def write_dataset_card(out: Path, report: dict) -> None:
         "## Provenance and licence",
         "",
         "Built by `train/build_dataset.py` in `OpenVoiceOS/ovos-m2v-pipeline` "
-        "from the locale resources of the skills pinned in "
-        "`train/sources.yaml`, at those exact revisions. `manifest.json` "
-        "carries the per-source counts, the pins and the checksum of every "
-        "file here.",
+        "from the locale resources of the skills listed in "
+        "`train/sources.yaml`, each read at its branch head. `manifest.json` "
+        "carries the per-source counts, the commit every source was read at "
+        "and the checksum of every file here.",
         "",
         "Apache-2.0, following the skills the utterances come from.",
         "",
@@ -1108,8 +1197,8 @@ def main(argv=None):
                     help="root the git clones live under (overrides sources.yaml)")
     ap.add_argument("--out", default=str(HERE / "dataset"))
     ap.add_argument("--skill-ref-list", default=None,
-                    help="file of '<repo-name> <sha>' lines replacing skill_refs.refs; "
-                         "use after the Adapt->.intent PRs merge")
+                    help="file of '<repo-path> <sha>' lines read instead of "
+                         "the branch heads of skill_refs")
     ap.add_argument("--allow-ambiguous", action="store_true",
                     help="keep rows whose (utterance, lang) carries several "
                          "labels instead of dropping them")
@@ -1132,7 +1221,8 @@ def main(argv=None):
                 continue
             name, sha = line.split()
             refs[name] = sha
-        cfg["skill_refs"]["refs"] = refs
+        cfg["skill_refs"] = {"refs": refs}
+    source_refs.resolve(cfg, ws)
 
     rows = []
     stats = collections.Counter()
@@ -1167,7 +1257,7 @@ def main(argv=None):
 
     # ---- fill {slot} placeholders the same way the runtime prototype
     # pipeline does (ovos_m2v_pipeline.slots.expand_entities), from entity
-    # values attested by the pinned refs' `.entity` files. A row whose slot
+    # values attested by the resolved heads' `.entity` files. A row whose slot
     # has no registered entity is left with the placeholder literal by
     # `expand_entities` (entities are an optional hint, same as at runtime);
     # such rows carry no natural-language signal and are dropped below,
@@ -1181,17 +1271,9 @@ def main(argv=None):
     entities = collect_entities(cfg, ws)
     n_slot_templates = int(df["utterance"].str.contains("{", regex=False).sum())
 
-    def _fill(u):
-        if "{" not in u:
-            return [u]
-        filled = expand_entities([u], entities, record_oversample=True)
-        if len(filled) <= TEMPLATE_FILL_CAP:
-            return filled
-        step = (len(filled) - 1) / (TEMPLATE_FILL_CAP - 1)
-        return [filled[round(i * step)] for i in range(TEMPLATE_FILL_CAP)]
-
     reset_oversample_stats()
-    df = df.assign(utterance=df["utterance"].map(_fill))
+    langs_before_fill = set(df["lang"].unique())
+    df = fill_templates_by_language(df, entities)
     oversampled = oversample_stats()
     if oversampled:
         worst = sorted(oversampled, key=lambda pair: -pair[1])[:10]
@@ -1199,10 +1281,98 @@ def main(argv=None):
         print(f"WARNING [slots] {len(oversampled)} template fill(s) exceeded "
               f"MAX_ENTITY_EXPANSIONS ({MAX_ENTITY_EXPANSIONS}) and were "
               f"evenly sampled -- worst offenders: {worst_str}")
-    df = df.explode("utterance", ignore_index=False)
+    # Row count per language before any exclusion, for exclusions.json: a
+    # language that ends at zero rows must stay on the record, not vanish
+    # as if nobody had ever added it. Counted here, after the template-fill
+    # explode, so it is at the same row granularity as everything it is
+    # later compared against (`rows_kept` etc.) -- one raw templated row can
+    # explode into many filled rows, and counting "before" pre-explode made
+    # `rows_dropped` go negative for template-heavy languages.
+    rows_before_by_lang = df["lang"].value_counts().to_dict()
+
+    # Every dropped row gets a named cause, so the causes of a language sum
+    # to its `rows_dropped`. The content filters and the rare-label filter
+    # are live causes on the real corpus, beside the unfilled slot.
+    drop_causes_by_lang = collections.defaultdict(collections.Counter)
+    _last_counts = dict(rows_before_by_lang)
+
+    def _variant_counts():
+        """Row counts keyed on the dialect, whichever column still holds it.
+
+        Halfway down this function `lang` is narrowed to the bare language
+        and the dialect moves to `lang_variant`. Counting `lang` on both
+        sides of that rename compares `en-US` before with `en` after, every
+        variant looks like it lost all its rows, and the manifest reports 50
+        of 54 languages absent from a corpus that carries most of them.
+        """
+        col = "lang_variant" if "lang_variant" in df.columns else "lang"
+        return df[col].value_counts().to_dict()
+
+    def _account(cause):
+        """Attribute the rows lost since the previous call to *cause*."""
+        nonlocal _last_counts
+        now = _variant_counts()
+        for lang, was in _last_counts.items():
+            lost = int(was) - int(now.get(lang, 0))
+            if lost:
+                drop_causes_by_lang[lang][cause] += lost
+        _last_counts = now
+
     still_literal = df["utterance"].str.contains("{", regex=False, na=False)
     n_unfilled_slot = int(still_literal.sum())
+    # A language keeps only the rows it can fill from its own attested values.
+    # A language whose every row names a slot it has no value for leaves the
+    # corpus entirely; the slots it lacked are named here, because the dataset
+    # card must say which languages the corpus no longer claims and why.
+    lost = {}
+    for lang in sorted(langs_before_fill - set(df.loc[~still_literal, "lang"].unique())):
+        missing = sorted({m for u in df.loc[still_literal & (df["lang"] == lang),
+                                            "utterance"]
+                          for m in re.findall(r"\{([^}]*)\}", str(u))})
+        lost[lang] = missing
+    # Named per (lang, skill_id, slot): exactly which entity was missing,
+    # for every row this drops -- exclusions.json's per-language reason.
+    # Each dropped row is attributed to exactly one (skill_id, slot) pair
+    # (its first slot name in sorted order) so the per-group counts sum to
+    # `rows_dropped_unfilled_slot` instead of over-counting rows that carry
+    # more than one distinct slot placeholder: the row lands in one bucket
+    # whose `slot` names every unfilled slot, joined by "+", so the
+    # worklist a maintainer reads from the manifest is complete.
+    unfilled_reasons = collections.Counter()
+    unfilled_rows_by_lang = collections.Counter()
+    for lang, label, utt in zip(df.loc[still_literal, "lang"],
+                                df.loc[still_literal, "label"],
+                                df.loc[still_literal, "utterance"]):
+        unfilled_rows_by_lang[lang] += 1
+        skill_id = label.split(":", 1)[0]
+        slots = sorted(set(_SLOT_NAME_RE.findall(utt)))
+        if not slots:
+            # `{...}` present but its content is not a valid slot
+            # identifier (e.g. a hyphen, a leading digit, non-ASCII
+            # letters) -- still name the row's own bracket, so every
+            # dropped row lands in exactly one reason bucket and the
+            # per-language sum keeps matching `rows_dropped_unfilled_slot`.
+            slots = sorted(set(m.strip("{}") for m in _SLOT_RE.findall(utt))) or ["<unnamed>"]
+        unfilled_reasons[(lang, skill_id, "+".join(slots))] += 1
+
     df = df[~still_literal]
+    _account("unfilled_slot")
+    langs_after_fill = sorted(set(df["lang"].unique()))
+    # Full locale codes, counted here, BEFORE the region collapse and the
+    # thin-language filter below. `docs/labels.md` quotes base languages after
+    # both, so its pair is smaller than this one and the two are not the same
+    # measurement. The row counts are the whole frame, not the templates: the
+    # template count is reported on its own, because one template explodes
+    # into many rows and comparing the two reads as growth.
+    print(f"[entity-scope] locales {len(langs_before_fill)} -> "
+          f"{len(langs_after_fill)} (full locale codes, before the region "
+          f"collapse and the thin-language filter); {n_slot_templates:,} slot "
+          f"templates filled from their own locale's values; the frame holds "
+          f"{len(df):,} rows after the fill, and {n_unfilled_slot:,} rows were "
+          f"dropped with the placeholder still in place")
+    for lang, missing in lost.items():
+        print(f"[entity-scope] dropped {lang}: no own values for "
+              f"{', '.join(missing) or '(no slot named)'}")
 
     # ---- content filters
     f = cfg["filters"]
@@ -1223,6 +1393,7 @@ def main(argv=None):
         keep &= u.map(lambda s: any(ch.isalpha() for ch in str(s)))
     n_filtered = int((~keep).sum())
     df = df[keep]
+    _account("content_filter")
 
     # ---- resolve every label against what the pinned refs register
     registry, by_skill_fold, intents_by_skill = build_registry(cfg, ws)
@@ -1241,6 +1412,7 @@ def main(argv=None):
                            "canonical": canonical, "resolved_by": how})
     n_unresolved = int(sum(v["rows"] for v in unresolved.values()))
     df = df[df["label"].isin(resolution)]
+    _account("unresolved_label")
     df["label"] = df["label"].map(resolution).astype(object)
 
     # ---- an unknown-registry drop is a coverage gap, not a hygiene detail:
@@ -1276,6 +1448,7 @@ def main(argv=None):
     excluded = {"thin_languages": {"languages": thin,
                                    "rows": int(df["lang"].isin(thin).sum())}}
     df = df[~df["lang"].isin(thin)]
+    _account("thin_language")
 
     # ---- exact dedup on (utterance, label, lang)
     n_before = len(df)
@@ -1283,10 +1456,12 @@ def main(argv=None):
     df["_k"] = (df["label"].astype(str) + "\x1f" + df["utterance"].str.lower().astype(str)
                + "\x1f" + df["lang"].astype(str))
     df = df[~df.duplicated("_k", keep="first")].drop(columns=["_k"])
+    _account("duplicate_row")
     n_dedup = n_before - len(df)
 
     df["family"] = df["label"].map(family_of)
     df["skill_id"] = df["label"].str.split(":").str[0]
+    df["intent"] = df["label"].str.split(":", n=1).str[1]
     df = df.sort_values(["label", "lang", "utterance"], kind="mergesort").reset_index(drop=True)
 
     # ---- one (utterance, lang) must denote exactly one label
@@ -1309,6 +1484,7 @@ def main(argv=None):
                        for k, v in pair_counts.most_common(30)]
     if not args.allow_ambiguous:
         df = df[~ambiguous_mask]
+        _account("ambiguous_label")
         residual = 0
     else:
         residual = n_ambiguous_groups
@@ -1322,6 +1498,7 @@ def main(argv=None):
     counts = df["label"].value_counts()
     rare = sorted(counts[counts < f["min_rows_per_label"]].index)
     df = df[~df["label"].isin(rare)]
+    _account("rare_label")
 
     # ---- no row may ever reach the export with a literal `{slot}` in it.
     # A regression in the entity-fill step above must fail the build loudly
@@ -1331,6 +1508,41 @@ def main(argv=None):
         raise SystemExit(
             f"[slots] {len(leftover)} row(s) still contain a literal '{{' "
             f"after entity-fill; this is a bug, e.g. {leftover['utterance'].iloc[0]!r}")
+
+    # ---- exclusions.json: a language that ends at zero rows is
+    # indistinguishable from one nobody ever added it unless the drop is
+    # named. Every language that had at least one row before the
+    # unfilled-slot exclusion gets its own entry -- before/kept/dropped
+    # counts, plus the exact (skill id, slot) that caused each unfilled
+    # drop -- even when it ends at zero and disappears from every other
+    # report field.
+    rows_after_by_lang = _variant_counts()
+    exclusions_by_lang = {}
+    for lang, before in sorted(rows_before_by_lang.items()):
+        kept = int(rows_after_by_lang.get(lang, 0))
+        reasons = sorted(
+            ({"skill_id": skill_id, "slot": slot, "rows": n}
+             for (loc, skill_id, slot), n in unfilled_reasons.items() if loc == lang),
+            key=lambda r: (-r["rows"], r["skill_id"], r["slot"]))
+        causes = {c: int(n) for c, n in
+                  sorted(drop_causes_by_lang.get(lang, {}).items())}
+        exclusions_by_lang[lang] = {
+            "rows_before": int(before),
+            "rows_kept": kept,
+            "rows_dropped": int(before) - kept,
+            "rows_dropped_unfilled_slot": int(unfilled_rows_by_lang.get(lang, 0)),
+            "unfilled_slot_reasons": reasons,
+            # Every dropped row, by cause. The counts here sum to
+            # `rows_dropped`, so a language can never be reported with rows
+            # lost and nothing to explain them.
+            "rows_dropped_by_cause": causes,
+        }
+    languages_absent_from_output = sorted(
+        lang for lang, excl in exclusions_by_lang.items() if excl["rows_kept"] == 0)
+    exclusions = {
+        "languages": exclusions_by_lang,
+        "languages_absent_from_output": languages_absent_from_output,
+    }
 
     report = {
         "rows_raw": n_raw,
@@ -1359,7 +1571,7 @@ def main(argv=None):
         "dropped_exact_duplicates": int(n_dedup),
         "dropped_unresolved_labels": n_unresolved,
         "dropped_rare_labels": {"labels": len(rare), "examples": rare[:40]},
-        "golden_needs_manual_excluded": int(stats["golden_needs_manual"]),
+        "golden_needs_manual_kept": int(stats["golden_needs_manual"]),
         "golden_rows_without_intent_label": int(stats["golden_no_intent"]),
         "golden_shared_rows": int(stats["golden_shared"]),
         "golden_per_skill_rows": int(stats["golden_per_skill"]),
@@ -1380,6 +1592,7 @@ def main(argv=None):
         "ambiguous_residual_groups": residual,
         "ambiguous_label_pairs": ambiguous_pairs,
         "split": cfg["split"],
+        "exclusions": exclusions,
     }
 
     if args.dry_run:
@@ -1423,6 +1636,12 @@ def main(argv=None):
                       {"labels": len(set(train["label"]) - set(test["label"])),
                        "names": sorted(set(train["label"]) - set(test["label"]))})
 
+    p = out / "exclusions.json"
+    p.write_text(json.dumps(exclusions, indent=2, ensure_ascii=False), encoding="utf-8")
+    written[p.name] = sha256_file(p)
+
+    # The card is written last so it can report the exclusions alongside
+    # everything else, and its own sha is recorded after it exists.
     write_dataset_card(out, report)
     written["README.md"] = sha256_file(out / "README.md")
 
