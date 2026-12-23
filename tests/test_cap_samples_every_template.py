@@ -1,11 +1,12 @@
 """Above MAX_ENTITY_EXPANSIONS the store holds a sample of a label's
-expansions. The sample covers every template, keeps the expansions that hold no
-slot, and does not depend on the topic that carried the registration."""
+expansions. The end of the template list is not cut off, expansions without a
+slot come first, and both registration topics give the same sample."""
 import numpy as np
 import pytest
 from ovos_bus_client.message import Message
 
 from ovos_m2v_pipeline import MAX_ENTITY_EXPANSIONS
+from ovos_m2v_pipeline.slots import cap_keep, expand_templates
 from tests.test_intent4 import _make_prototype_pipeline
 
 SKILL = "clock.skill"
@@ -47,16 +48,12 @@ def score(pipeline, utterance, lang="en-US"):
 
 
 TOPICS = ["ovos.intent.register.template", "padatious:register_intent"]
-XFAIL = pytest.mark.xfail(strict=True, raises=AssertionError,
-                          reason="ovos-m2v-pipeline#385")
-
 
 @pytest.mark.parametrize("topic", TOPICS)
 def test_the_cap_holds(topic):
     assert len(register(topic)) <= MAX_ENTITY_EXPANSIONS
 
 
-@XFAIL
 def test_every_template_keeps_filled_sentences():
     stored = register("ovos.intent.register.template")
     missing = [i for i in range(30)
@@ -64,13 +61,21 @@ def test_every_template_keeps_filled_sentences():
     assert missing == []
 
 
-@pytest.mark.parametrize("topic", [pytest.param(t, marks=XFAIL) for t in TOPICS])
+@pytest.mark.parametrize("topic", TOPICS)
 def test_expansions_without_a_slot_are_kept(topic):
     stored = register(topic)
     assert [i for i in range(30) if f"phrase{i} the time" not in stored] == []
 
 
-@XFAIL
+@pytest.mark.parametrize("literals", [10, 1500, 2500])
+def test_slot_free_expansions_never_displace_a_literal_line(literals):
+    lines = [f"line {i}" for i in range(literals)]
+    samples = lines + ["(" + "|".join(f"word{i}" for i in range(1500)) + ")"]
+    keep = cap_keep(samples, expand_templates(samples))
+    assert keep[:literals] == lines
+    assert len(keep) == max(literals, min(literals + 1000, MAX_ENTITY_EXPANSIONS))
+
+
 def test_both_topics_store_the_same_sentences():
     assert sorted(register(TOPICS[0])) == sorted(register(TOPICS[1]))
 
@@ -81,7 +86,7 @@ def left_out(topic):
             if (s := f"phrase{i} the time in {p}") not in stored]
 
 
-@pytest.mark.parametrize("topic", [pytest.param(t, marks=XFAIL) for t in TOPICS])
+@pytest.mark.parametrize("topic", TOPICS)
 def test_a_sentence_left_out_of_the_sample_scores_one(topic):
     pipeline = make_pipeline(topic)
     missed = [s for s in left_out(topic) if score(pipeline, s) != 1.0]
@@ -91,3 +96,21 @@ def test_a_sentence_left_out_of_the_sample_scores_one(topic):
 def test_a_sentence_of_no_template_does_not_score_one():
     pipeline = make_pipeline(TOPICS[1])
     assert score(pipeline, "phrase1 the time in nowhere at all") != 1.0
+
+
+@pytest.mark.parametrize("config", [{"prototype_k": 5}, {"prototype_strategy": "medoid"}])
+def test_an_aggregated_label_has_no_exact_match(config):
+    pipeline = make_pipeline(TOPICS[1], config)
+    assert not pipeline.prototype_store._sentence_hashes
+
+
+@pytest.mark.parametrize("remove", [
+    lambda store: store.remove(LABEL),
+    lambda store: store.remove_skill(SKILL),
+    lambda store: store.remove(LABEL, "en-US"),
+])
+def test_a_removed_label_has_no_exact_match(remove):
+    pipeline = make_pipeline(TOPICS[1])
+    remove(pipeline.prototype_store)
+    said = left_out(TOPICS[1])[0]
+    assert pipeline.prototype_store.scores(np.ones(4), lang="en-US", text=said) == {}

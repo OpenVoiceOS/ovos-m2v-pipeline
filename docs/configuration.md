@@ -42,7 +42,7 @@ weight. Set `model` in the prototype section only to run a second model.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `prototype_k` | `int` | unset, keep every sample | Cap on stored prototype embeddings per label. |
+| `prototype_k` | `int` | unset, at most 2000 (see [the limit](ovos_pipeline.md#more-than-2000-sentences)) | Cap on stored prototype embeddings per label. |
 | `prototype_strategy` | `str` | `"max_over_all"` | Anchor and scoring algorithm. See [ovos_pipeline.md](ovos_pipeline.md#prototype-strategies). |
 | `prototype_top_k` | `int` | `3` | K for the `top_k_mean` strategy. |
 | `prototype_tau` | `float` | `0.1` | Softmax temperature for the `softmax_weighted` strategy. |
