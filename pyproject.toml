@@ -11,7 +11,7 @@ license = { text = "Apache License 2.0" }
 authors = [{ name = "TigreGoticoLda", email = "jarbasai@mailfence.com" }]
 maintainers = [{ name = "OpenVoiceOS" }]
 
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
@@ -26,9 +26,6 @@ dependencies = [
     "ovos-config",
     "ovos-utils>=0.3.4,<1.0.0",
     "ovos-spec-tools>=1.16.2a1",
-    # model2vec 0.9.0 removed the `inference` extra; the classifier
-    # (StaticModelPipeline) load path now needs scikit-learn + skops
-    # directly to deserialize the legacy sklearn head.
     "model2vec>=0.9.0",
     # model2vec asks for `tokenizers>=0.20` with no ceiling, so under
     # `--prerelease=allow` the resolver takes 1.0.0rc2. That release ships
@@ -40,11 +37,15 @@ dependencies = [
     "tokenizers<1.0.0",
     # the classifier head is read on its own when the embedding is shared
     "safetensors",
-    "scikit-learn",
-    "skops",
 ]
 
 [project.optional-dependencies]
+# model2vec reads a `pipeline.skops` head, the format before
+# `head.safetensors`, through these two.
+legacy = [
+    "scikit-learn",
+    "skops",
+]
 # train/build_from_skills.py. Typed slots are filled from these parsers and the
 # set of types from the transformer; the build refuses to run without them.
 corpus = [
@@ -56,7 +57,7 @@ corpus = [
     "ovos-typed-slots-transformer>=0.0.1a4",
 ]
 test = [
-    "ovos-m2v-pipeline[corpus]",
+    "ovos-m2v-pipeline[corpus,legacy]",
     # Measured floor for the --import-mode=importlib in [tool.pytest.ini_options]:
     # 7.0.0 collects all 712 tests under it. 6.2.5 cannot run this dependency
     # set at all, because the installed anyio plugin imports _pytest.scope.
