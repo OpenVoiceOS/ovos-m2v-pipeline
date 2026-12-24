@@ -21,7 +21,6 @@ import pytest
 
 from ovos_bus_client.message import Message  # noqa: E402
 from ovos_bus_client.session import Session  # noqa: E402
-from ovos_config.config import Configuration  # noqa: E402
 from ovoscope import get_minicroft  # noqa: E402
 
 from ovos_m2v_pipeline import Model2VecPrototypePipeline  # noqa: E402
@@ -69,19 +68,12 @@ class _PrototypeE2EBase(unittest.TestCase):
         cls._sys_modules_patch = patch.dict(sys.modules, {"model2vec": fake_m2v})
         cls._sys_modules_patch.start()
 
-        cfg = Configuration()
-        intents_cfg = cfg.setdefault("intents", {})
-        cls._orig = intents_cfg.get(CONFIG_KEY)
-        intents_cfg[CONFIG_KEY] = {
-            "model": "fake-model",
-            "prototype_k": 5,
-        }
-
         cls.mc = get_minicroft(
             skill_ids=[],
             lang="en-US",
             default_pipeline=[PIPELINE_ID],
             max_wait=60,
+            pipeline_config={CONFIG_KEY: {"model": "fake-model", "prototype_k": 5}},
         )
         cls.pipeline: Model2VecPrototypePipeline = (
             cls.mc.intents.pipeline_plugins[PIPELINE_ID]
@@ -94,12 +86,6 @@ class _PrototypeE2EBase(unittest.TestCase):
         try:
             cls.mc.stop()
         finally:
-            cfg = Configuration()
-            intents_cfg = cfg.get("intents", {})
-            if cls._orig is None:
-                intents_cfg.pop(CONFIG_KEY, None)
-            else:
-                intents_cfg[CONFIG_KEY] = cls._orig
             cls._sys_modules_patch.stop()
 
     def setUp(self):
