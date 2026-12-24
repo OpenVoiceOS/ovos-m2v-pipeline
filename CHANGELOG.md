@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.38.2a3](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.2a3) (2026-12-24)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.2a2...0.38.2a3)
+
+**Merged pull requests:**
+
+- test: give the plugin config to MiniCroft as pipeline\_config [\#389](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/389) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- ci: publish the alpha when a fork pull request is merged [\#384](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/384) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.38.2a2](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.2a2) (2026-12-22)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.2a1...0.38.2a2)
@@ -373,17 +382,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.29.1a1...0.29.2a1)
 
-**Merged pull requests:**
-
-- fix: a numeric slot carries both the digits and the words [\#277](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/277) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [0.29.1a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.29.1a1) (2026-09-28)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.29.0a2...0.29.1a1)
-
-**Merged pull requests:**
-
-- fix\(test\): importlib mode, so the console script imports the wheel [\#276](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/276) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [0.29.0a2](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.29.0a2) (2026-09-26)
 
