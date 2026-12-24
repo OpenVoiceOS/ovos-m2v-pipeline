@@ -48,6 +48,9 @@ python train/build_dataset.py --workspace ~/AgentWorkspaces --out train/dataset
 # 3. fit
 python train/train.py --dataset train/dataset --base-model minishlab/potion-base-32M
 
+# 3a. print the labels that the model gives to a sentence
+python train/predict.py <model folder> "do you know the time"
+
 # 3b. or export prototype-mode centroids from the same corpus
 ovos-m2v-prototypes export --from-dataset train/dataset \
   --model minishlab/potion-base-32M --out train/prototypes
