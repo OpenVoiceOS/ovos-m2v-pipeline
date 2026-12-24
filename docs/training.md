@@ -37,7 +37,7 @@ sources are frozen exports and keep a dataset revision.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install pandas pyarrow pyyaml huggingface_hub scikit-learn model2vec
+pip install -e ".[corpus]" "model2vec[train]" pandas pyarrow huggingface_hub
 
 # 1. count what the branch heads currently yield, writing nothing
 python train/build_dataset.py --dry-run --workspace ~/AgentWorkspaces

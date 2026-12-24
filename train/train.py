@@ -5,9 +5,6 @@ The corpus already carries the train/test split, the language column and the
 per-row provenance, so this script only picks a slice, fits, scores, and
 writes the model out together with the `labels.json` manifest the pipeline
 reads (m2v#73).
-
-Training is on hold until the Adapt-to-`.intent` refactors merge; see
-`docs/training.md`.
 """
 import argparse
 import json
