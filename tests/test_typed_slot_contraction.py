@@ -14,7 +14,7 @@ import pytest
 # Imported, not skipped: a missing parser must fail this file, since every case
 # here would otherwise pass with no row checked.
 import ovos_spec_tools  # noqa: F401
-import ovos_number_parser  # noqa: F401
+import numtag  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "train"))
 import build_from_skills as bfs  # noqa: E402
