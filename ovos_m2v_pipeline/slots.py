@@ -10,6 +10,7 @@ import re
 import unicodedata
 from typing import Dict, Iterable, List
 
+from ovos_spec_tools.expansion import iter_expand
 from ovos_utils.log import LOG
 
 #: Regex matching ``{slot}`` placeholders in OVOS-INTENT-1 template samples.
@@ -31,6 +32,37 @@ def is_literal_line(line: str) -> bool:
     syntax. Its only expansion is its stripped text."""
     text = line.strip()
     return bool(text) and not text.startswith("#") and _TEMPLATE_SYNTAX.isdisjoint(text)
+
+def evenly(items: list, cap: int) -> list:
+    """*items* reduced to at most *cap* entries, spread evenly."""
+    if len(items) <= cap:
+        return items
+    if cap <= 0:
+        return []
+    step = (len(items) - 1) / max(cap - 1, 1)
+    return [items[round(j * step)] for j in range(cap)]
+
+
+def expand_templates(samples: Iterable[str], ctx: str = "") -> List[str]:
+    """The bracket expansions of *samples*, at most ``MAX_ENTITY_EXPANSIONS``
+    of each template, with every ``{slot}`` left in place.
+
+    A template that is not parsable as OVOS-INTENT-1 grammar is logged with
+    *ctx* and skipped whole (OVOS-INTENT-4 §6.3).
+    """
+    out: List[str] = []
+    for sample in samples:
+        try:
+            # iter_expand yields before it validates, so a template's
+            # expansions count only once they are all produced
+            produced = list(itertools.islice(iter_expand(sample),
+                                             MAX_ENTITY_EXPANSIONS))
+        except Exception as exc:
+            LOG.warning(f"skipping malformed template {sample!r}: {exc} {ctx}")
+        else:
+            out.extend(produced)
+    return out
+
 
 #: ``(template, total_combinations)`` pairs recorded by :func:`expand_entities`
 #: with ``record_oversample=True`` since the last :func:`reset_oversample_stats`
@@ -162,6 +194,22 @@ def drop_free_slots(samples: Iterable[str]) -> List[str]:
 
 def literal_keep(samples: Iterable[str]) -> List[str]:
     """The prototype text of each literal line in *samples*, as
-    :func:`drop_free_slots` stores it. The store keeps these sentences
-    when a registration exceeds ``MAX_ENTITY_EXPANSIONS``."""
+    :func:`drop_free_slots` stores it."""
     return drop_free_slots(s for s in samples if is_literal_line(s))
+
+
+def cap_keep(samples: Iterable[str], expanded: Iterable[str]) -> List[str]:
+    """The sentences the store keeps when a registration exceeds
+    ``MAX_ENTITY_EXPANSIONS``.
+
+    These are the literal lines of *samples*, then the entries of *expanded*
+    (see :func:`expand_templates`) that hold no slot. The second group gets
+    the rows the literal lines leave, at most half of the cap, so
+    entity-filled sentences keep a share.
+    """
+    literals = dict.fromkeys(literal_keep(samples))
+    slot_free = dict.fromkeys(drop_free_slots(
+        s for s in expanded if not SLOT_RE.search(s)))
+    others = [s for s in slot_free if s not in literals]
+    room = min(MAX_ENTITY_EXPANSIONS // 2, MAX_ENTITY_EXPANSIONS - len(literals))
+    return list(literals) + evenly(others, room)

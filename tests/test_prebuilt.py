@@ -450,7 +450,8 @@ class TestPrebuiltDimensionMismatch(unittest.TestCase):
                 {"k": None, "strategy": "max_over_all",
                  "max_expansions": MAX_ENTITY_EXPANSIONS,
                  "free_slots": "dropped",
-                 "text": "word_sequence"},
+                 "text": "word_sequence",
+                 "cap_keep": "slot_free"},
                 samples, lang="en-US",
             )
             export_store(store, tmp, model_id="fake-embed-model",
@@ -525,7 +526,8 @@ class TestPrebuiltIsNotAnAllowList(unittest.TestCase):
                              {"k": None, "strategy": "max_over_all",
                               "max_expansions": MAX_ENTITY_EXPANSIONS,
                               "free_slots": "dropped",
-                              "text": "word_sequence"},
+                              "text": "word_sequence",
+                              "cap_keep": "slot_free"},
                              ["nuke the reactor"], lang="en-US")})
 
             p1 = _make_pipeline(prebuilt_dir=tmp)
@@ -555,14 +557,16 @@ class TestPrebuiltIsNotAnAllowList(unittest.TestCase):
                     {"k": None, "strategy": "max_over_all",
                      "max_expansions": MAX_ENTITY_EXPANSIONS,
                      "free_slots": "dropped",
-                     "text": "word_sequence"},
+                     "text": "word_sequence",
+                     "cap_keep": "slot_free"},
                     live_samples, lang="en-US"),
                 "ghost-skill:stale": compute_cache_key(
                     "fake-embed-model", "0.9.0",
                     {"k": None, "strategy": "max_over_all",
                      "max_expansions": MAX_ENTITY_EXPANSIONS,
                      "free_slots": "dropped",
-                     "text": "word_sequence"},
+                     "text": "word_sequence",
+                     "cap_keep": "slot_free"},
                     stale_samples, lang="en-US"),
             }
             export_store(store, tmp, model_id="fake-embed-model",
@@ -594,7 +598,8 @@ class TestPrebuiltIsNotAnAllowList(unittest.TestCase):
                 {"k": None, "strategy": "max_over_all",
                  "max_expansions": MAX_ENTITY_EXPANSIONS,
                  "free_slots": "dropped",
-                 "text": "word_sequence"},
+                 "text": "word_sequence",
+                 "cap_keep": "slot_free"},
                 samples, lang="en-US")
             export_store(store, tmp, model_id="fake-embed-model",
                          model2vec_version="0.9.0",

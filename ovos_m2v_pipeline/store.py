@@ -7,16 +7,7 @@ from ovos_spec_tools.language import closest_lang, standardize_lang
 from ovos_utils.log import LOG
 from ovos_m2v_pipeline.cache import PrototypeCache
 from ovos_m2v_pipeline.strategies import PrototypeStrategy, select_anchors, score_labels
-from ovos_m2v_pipeline.slots import MAX_ENTITY_EXPANSIONS
-
-def _evenly(indices: List[int], cap: int) -> List[int]:
-    """*indices* reduced to at most *cap* entries, spread evenly."""
-    if len(indices) <= cap:
-        return indices
-    if cap <= 0:
-        return []
-    step = (len(indices) - 1) / max(cap - 1, 1)
-    return [indices[round(j * step)] for j in range(cap)]
+from ovos_m2v_pipeline.slots import MAX_ENTITY_EXPANSIONS, evenly
 
 
 class PrototypeIntentStore:
@@ -89,6 +80,12 @@ class PrototypeIntentStore:
         #: then recognised in O(1) and skipped instead of re-folding the whole
         #: store; see ``_add_anchors``.
         self._label_digests: Dict[str, str] = {}
+        #: internal label -> sorted hashes of every sentence it was registered
+        #: with, for the labels that exceed ``MAX_ENTITY_EXPANSIONS``. A
+        #: sentence that sampling left out still matches when it is said word
+        #: for word, at 8 bytes a sentence instead of an embedding row.
+        #: Replaced on every change, never mutated: ``scores()`` reads it.
+        self._sentence_hashes: Dict[str, np.ndarray] = {}
         #: rows handed to the constructor (``load()``, a prebuilt artifact)
         #: have no digest yet. They are hashed together, from the stored
         #: rows, the first time a restored label is registered again, so a
@@ -360,9 +357,20 @@ class PrototypeIntentStore:
             self._label_digests[label] = self._anchor_digest(
                 self._embeddings[order[start:end]])
 
-    def _add_anchors(self, label: str, anchors: np.ndarray) -> int:
+    def _hash_sentences(self, sentences: List[str], k: Optional[int]) -> Optional[np.ndarray]:
+        """The ``_sentence_hashes`` entry for *sentences*, or ``None`` when
+        every sentence has a row of its own, or when the strategy or *k* does
+        not promise that a registered sentence scores 1.0."""
+        if (len(sentences) <= MAX_ENTITY_EXPANSIONS or k is not None
+                or self.strategy is not PrototypeStrategy.MAX_OVER_ALL):
+            return None
+        return np.unique(np.fromiter((hash(s) for s in sentences), dtype=np.int64))
+
+    def _add_anchors(self, label: str, anchors: np.ndarray,
+                     hashes: Optional[np.ndarray] = None) -> int:
         """Insert already-computed, already-normalised anchor embeddings for
-        *label*, replacing any existing prototypes for that label.
+        *label*, replacing any existing prototypes for that label. *hashes*
+        is the label's ``_sentence_hashes`` entry.
 
         Shared by ``add()``'s normal encode path and its cache-hit path: both
         end up with a set of anchors to store, they only differ in how those
@@ -371,6 +379,8 @@ class PrototypeIntentStore:
         n_added = len(anchors)
         digest = self._anchor_digest(anchors)
         with self._lock:
+            kept = {l: h for l, h in self._sentence_hashes.items() if l != label}
+            self._sentence_hashes = kept if hashes is None else {**kept, label: hashes}
             if (self._restored_undigested and label in self._label_set
                     and label not in self._label_digests):
                 self._digest_restored_rows()
@@ -479,6 +489,7 @@ class PrototypeIntentStore:
         if not sentences:
             return 0
         internal_label = self._compose(label, lang)
+        hashes = self._hash_sentences(sentences, k)
         if self.cache is not None and cache_key is not None:
             # Prefer the live model's declared output dimension (e.g.
             # model2vec.StaticModel.dim); fall back to whatever dimension
@@ -502,7 +513,7 @@ class PrototypeIntentStore:
             cached = self.cache.load(label, cache_key, lang=lang, expected_dim=expected_dim)
             if cached is not None:
                 embeddings, _labels = cached
-                return self._add_anchors(internal_label, embeddings)
+                return self._add_anchors(internal_label, embeddings, hashes)
         if len(sentences) > MAX_ENTITY_EXPANSIONS:
             # single choke point: whatever path materialized the samples
             # (entity slot-filling, padatious template expansion, inline
@@ -515,9 +526,9 @@ class PrototypeIntentStore:
                 if s in kept_set and s not in seen:
                     seen.add(s)
                     kept_at.append(i)
-            kept_sel = _evenly(kept_at, MAX_ENTITY_EXPANSIONS)
+            kept_sel = evenly(kept_at, MAX_ENTITY_EXPANSIONS)
             rest_at = [i for i, s in enumerate(sentences) if s not in kept_set]
-            rest_sel = _evenly(rest_at, MAX_ENTITY_EXPANSIONS - len(kept_sel))
+            rest_sel = evenly(rest_at, MAX_ENTITY_EXPANSIONS - len(kept_sel))
             LOG.warning(f"label {label!r}: {len(sentences)} samples exceed "
                         f"the ingest bound; sampling {len(kept_sel) + len(rest_sel)} "
                         f"({len(kept_sel)} kept)")
@@ -538,7 +549,7 @@ class PrototypeIntentStore:
         anchors = select_anchors(
             embs, self.strategy, k=k, random_state=random_state,
         ).astype(np.float32)
-        n_added = self._add_anchors(internal_label, anchors)
+        n_added = self._add_anchors(internal_label, anchors, hashes)
         if self.cache is not None and cache_key is not None and n_added:
             self.cache.save(
                 label, cache_key, anchors,
@@ -574,6 +585,8 @@ class PrototypeIntentStore:
             self._pending = [(c, l) for c, l in self._pending
                               if not len(l) or l[0] not in matching]
             self._label_set -= matching
+            self._sentence_hashes = {l: h for l, h in self._sentence_hashes.items()
+                                     if l not in matching}
             for gone in matching:
                 self._label_digests.pop(gone, None)
             self._rebuild_langs_by_label()
@@ -600,6 +613,8 @@ class PrototypeIntentStore:
             remaining = (set(np.unique(self._labels)) if len(self._labels) else set())
             remaining |= {l[0] for _, l in self._pending if len(l)}
             self._label_set = remaining
+            self._sentence_hashes = {l: h for l, h in self._sentence_hashes.items()
+                                     if l in remaining}
             self._label_digests = {k: d for k, d in self._label_digests.items()
                                    if k in remaining}
             self._rebuild_langs_by_label()
@@ -609,7 +624,8 @@ class PrototypeIntentStore:
     # ------------------------------------------------------------------
 
     def scores(self, query_embedding: np.ndarray,
-               lang: Optional[str] = None) -> Dict[str, float]:
+               lang: Optional[str] = None,
+               text: Optional[str] = None) -> Dict[str, float]:
         """Return the max cosine similarity per label.
 
         Deliberately does *not* call ``_consolidate()``: this runs on the
@@ -641,6 +657,11 @@ class PrototypeIntentStore:
             filter entirely, scoring every prototype regardless of the
             language it was registered under, matching the pre-partition
             behaviour.
+        text:
+            The utterance as registered sentences are stored (see
+            ``ovos_m2v_pipeline.slots.word_sequence``). A label whose
+            registration holds this sentence scores 1.0, also when the
+            sentence was left out of the sample the store keeps.
         """
         with self._lock:
             if not len(self):
@@ -654,6 +675,7 @@ class PrototypeIntentStore:
                 )
             pending = list(self._pending)
             langs_by_label = self._langs_by_label
+            sentence_hashes = self._sentence_hashes
         q = query_embedding.astype(np.float32)
         norm = np.linalg.norm(q)
         if norm > 0:
@@ -725,6 +747,17 @@ class PrototypeIntentStore:
             ).items():
                 if lbl not in out or score > out[lbl]:
                     out[lbl] = score
+
+        if text is not None:
+            said = hash(text)
+            for label, hashes in sentence_hashes.items():
+                orig, entry_lang = self._decompose(label)
+                if (lang is not None and entry_lang is not None
+                        and entry_lang != allowed_lang_by_label.get(orig)):
+                    continue
+                at = np.searchsorted(hashes, said)
+                if at < len(hashes) and hashes[at] == said:
+                    out[orig] = 1.0
         return out
 
     # ------------------------------------------------------------------

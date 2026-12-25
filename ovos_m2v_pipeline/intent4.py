@@ -17,8 +17,9 @@ from ovos_utils.log import LOG
 from ovos_m2v_pipeline.slots import (
     SLOT_RE as _SLOT_RE,
     MAX_ENTITY_EXPANSIONS,
+    cap_keep,
     drop_free_slots,
-    literal_keep,
+    expand_templates,
     word_sequence as _word_sequence,
     expand_entities,
 )
@@ -213,34 +214,15 @@ class Intent4Mixin:
         # and the store keeps no link back to `self.entities` to re-embed
         # from later, so this is a one-shot fill just like the legacy-wire
         # path (neither re-expands on a later `ovos.entity.register`).
-        expanded: List[str] = []
-        for s in self._expand_entities(list(samples), skill_id, reg_lang):
-            if len(expanded) >= MAX_ENTITY_EXPANSIONS:
-                break
-            try:
-                produced = list(islice(
-                    iter_expand(s),
-                    MAX_ENTITY_EXPANSIONS - len(expanded)))
-            except Exception as exc:
-                # skip the unparsable template whole, keep the valid ones
-                # (§6.3). iter_expand yields before it validates, so a
-                # partial run must not reach `expanded`.
-                LOG.warning(
-                    f"skipping malformed template {s!r}: {exc} "
-                    f"[skill_id={message.data.get('skill_id')!r} "
-                    f"name={message.data.get('intent_name')!r} "
-                    f"lang={message.data.get('lang')!r} topic={topic}]")
-            else:
-                expanded.extend(produced)
-        expanded = drop_free_slots(expanded)
-        if not expanded:  # zero non-empty expansions -> malformed (§6.3)
+        ctx = (f"[skill_id={message.data.get('skill_id')!r} "
+               f"name={message.data.get('intent_name')!r} "
+               f"lang={message.data.get('lang')!r} topic={topic}]")
+        expanded = expand_templates(samples, ctx)
+        sentences = drop_free_slots(
+            self._expand_entities(expanded, skill_id, reg_lang))
+        if not sentences:  # zero non-empty expansions -> malformed (§6.3)
             self._intent4_warn(topic, message, "samples expand to zero non-empty templates")
             raise _RegistrationRejected()
-        # The loop stops at the cap, so a literal line after that point is
-        # missing from `expanded`. Append it, so keep can pin it.
-        literals = literal_keep(samples)
-        present = set(expanded)
-        sentences = expanded + [s for s in dict.fromkeys(literals) if s not in present]
         # entity values referenced by this template's slots: part of the
         # cache key because they feed `_expand_entities` above.
         # compute_cache_key() sorts them before hashing, so the key does not
@@ -251,7 +233,7 @@ class Intent4Mixin:
         if (cache_key is not None
                 and self._prebuilt_validated
                 and self._prebuilt_cache_keys.get(label) == cache_key
-                and self._install_prebuilt_label(label, reg_lang)):
+                and self._install_prebuilt_label(label, reg_lang, sentences)):
             # See the matching shortcut in _handle_register_padatious.
             self.intents.add(label)
             self._store_context_gate(label, message)
@@ -259,7 +241,7 @@ class Intent4Mixin:
                       f"encoder not called")
             return
         n = self._add_prototypes(label, sentences, self._prototype_k, cache_key,
-                                 lang=reg_lang, keep=literals)
+                                 lang=reg_lang, keep=cap_keep(samples, expanded))
         self.intents.add(label)
         self._store_context_gate(label, message)
         LOG.debug(f"Prototype store: added {n} prototype(s) for INTENT-4 template '{label}'")
