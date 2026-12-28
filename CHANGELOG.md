@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.38.2a4](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.2a4) (2026-12-28)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.2a3...0.38.2a4)
+
+**Merged pull requests:**
+
+- refactor: call numtag and chronologia directly [\#381](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/381) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.38.2a3](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.2a3) (2026-12-24)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.2a2...0.38.2a3)
