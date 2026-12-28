@@ -11,7 +11,7 @@ license = { text = "Apache License 2.0" }
 authors = [{ name = "TigreGoticoLda", email = "jarbasai@mailfence.com" }]
 maintainers = [{ name = "OpenVoiceOS" }]
 
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
@@ -49,11 +49,11 @@ dependencies = [
 # set of types from the transformer; the build refuses to run without them.
 corpus = [
     "pyyaml>=5.1",
-    "ovos-number-parser",
-    "ovos-date-parser",
+    "numtag>=4.42.0a1",
+    "chronologia>=0.76.0a1",
     "ovos-color-parser",
     "ovos-lang-parser",
-    "ovos-typed-slots-transformer>=0.0.1a4",
+    "ovos-typed-slots-transformer>=0.0.1a9",
 ]
 test = [
     "ovos-m2v-pipeline[corpus]",
