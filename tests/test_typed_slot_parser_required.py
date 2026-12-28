@@ -25,7 +25,7 @@ import typed_slots as ts  # noqa: E402
 PARSER_OF = {
     "number": "numtag",
     "date": "chronologia.spoken",
-    "duration": "ovos_date_parser",
+    "duration": "chronologia.spoken",
     "color": "ovos_color_parser",
     "language": "ovos_lang_parser",
 }

@@ -1,8 +1,4 @@
-"""Number words and dates come from numtag and chronologia.
-
-Expected values are the output of ovos-number-parser 24.7.0a1 and
-ovos-date-parser 22.0.1a9 for the same anchors, computed before the switch.
-"""
+"""Number words, dates and durations come from numtag and chronologia."""
 import sys
 from pathlib import Path
 
@@ -15,6 +11,8 @@ NUMBERS = {
     "en-US": ("3", "three", "15", "fifteen", "42", "forty-two"),
     "pt-PT": ("3", "três", "15", "quinze", "42", "quarenta e dois"),
     "de-DE": ("3", "drei", "15", "fünfzehn", "42", "zweiundvierzig"),
+    # Luxembourgish has its own words, not the German ones
+    "lb": ("3", "dräi", "15", "fofzéng", "42", "zweeavéierzeg"),
 }
 
 DATES = {
@@ -30,6 +28,17 @@ DATES = {
     "es-ES": ("viernes, quince de marzo de dos mil veinticuatro",
               "jueves, cuatro de julio de dos mil veinticuatro",
               "viernes, veintidós de noviembre de dos mil veinticuatro"),
+}
+
+# 300, 3600 and 5400 seconds. The plural of "minut" after a
+# number from 5 is the genitive in Czech; Unicode CLDR units has the forms.
+DURATIONS = {
+    "en-US": ("five minutes", "one hour", "one hour thirty minutes"),
+    "de-DE": ("fünf Minuten", "eine Stunde", "eine Stunde dreißig Minuten"),
+    "pt-PT": ("cinco minutos", "uma hora", "uma hora trinta minutos"),
+    "cs-CZ": ("pět minut", "jedna hodina", "jedna hodina třicet minut"),
+    "ro-RO": ("cinci minute", "o oră", "o oră treizeci de minute"),
+    "nl-NL": ("vijf minuten", "één uur", "één uur dertig minuten"),
 }
 
 # (language, noun gender, value) -> number word before the noun
@@ -55,6 +64,16 @@ def test_numbers(lang):
 @pytest.mark.parametrize("lang", DATES)
 def test_dates(lang):
     assert ts.values_for("date", lang) == DATES[lang]
+
+
+@pytest.mark.parametrize("lang", DURATIONS)
+def test_durations(lang):
+    assert ts.values_for("duration", lang) == DURATIONS[lang]
+
+
+def test_a_language_with_no_writer_has_no_date_and_no_duration():
+    assert ts.values_for("date", "ja-JP") == ()
+    assert ts.values_for("duration", "ja-JP") == ()
 
 
 @pytest.mark.parametrize("base,gender,value,word", WORDS)
