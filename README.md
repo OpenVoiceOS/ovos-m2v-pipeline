@@ -60,7 +60,6 @@ for the full reasoning.
 | [Text embeddings](docs/embeddings.md) | The text embeddings plugin and its config |
 | [Training](docs/training.md) | Building the corpus and fitting a model |
 | [Label scheme](docs/labels.md) | Label format, families, dedup and renames |
-| [Pre-release quirks](docs/prerelease-quirks.md) | Behaviour changes by pre-release version, reset at each stable release |
 
 Training your own model starts at [Training](docs/training.md).
 
