@@ -164,6 +164,12 @@ def _count(census: dict, skill: str, lang: str, key: str) -> dict:
     return cell
 
 
+def skill_ships_intents(repo: Path, rev: str, repo_name: str) -> bool:
+    """build_from_skills.skill_ships_intents, imported lazily (it imports this module)."""
+    from build_from_skills import skill_ships_intents as _ships
+    return _ships(repo, rev, repo_name)
+
+
 def build(sources: Path, workspace: Path = None, fetch: bool = True):
     cfg = yaml.safe_load(sources.read_text(encoding="utf-8"))
     ws = Path(workspace or cfg["workspace"]).expanduser()
@@ -178,8 +184,17 @@ def build(sources: Path, workspace: Path = None, fetch: bool = True):
         if rev is None or not repo.is_dir():
             stats["skill_missing_clone"] += 1
             continue
-        rows.extend(read_gold(repo, rev, repo_name, stats, census,
-                              dropped_syntax))
+        gold = read_gold(repo, rev, repo_name, stats, census, dropped_syntax)
+        if gold and not skill_ships_intents(repo, rev, repo_name):
+            # Same rule as build_from_skills: a skill with no .intent file
+            # registers no intent, so its gold rows name none.
+            stats["gold_rows_from_a_skill_with_no_intent_resource"] += len(gold)
+            for row in gold:
+                cell = census[repo_name][row["lang"]]
+                cell["out"] -= 1
+                cell["no_intent_resource"] = cell.get("no_intent_resource", 0) + 1
+            gold = []
+        rows.extend(gold)
     return rows, census, stats, refs, dropped_syntax
 
 
