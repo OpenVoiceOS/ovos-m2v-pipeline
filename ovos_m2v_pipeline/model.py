@@ -583,9 +583,11 @@ class ModelMixin:
                 self._prebuilt_cache_keys = {}
         self._prebuilt_validated = True
 
-    def _install_prebuilt_label(self, label: str, lang: Optional[str]) -> int:
+    def _install_prebuilt_label(self, label: str, lang: Optional[str],
+                                sentences: List[str]) -> int:
         """Copy a held-aside prebuilt artifact's rows for *label*/*lang* into
-        the live store, in place of encoding.
+        the live store, in place of encoding. *sentences* are the ones the
+        registration would encode.
 
         Returns the number of prototype rows installed. ``0`` means the
         artifact holds nothing under this exact internal (label, lang)
@@ -605,7 +607,9 @@ class ModelMixin:
         mask = self._prebuilt_store._labels == internal_label
         if not mask.any():
             return 0
-        return self.prototype_store._add_anchors(internal_label, embeddings[mask])
+        return self.prototype_store._add_anchors(
+            internal_label, embeddings[mask],
+            self.prototype_store._hash_sentences(sentences, self._prototype_k))
 
     def _flush_pending_additions(self) -> None:
         """Encode every registration buffered while the model was loading.

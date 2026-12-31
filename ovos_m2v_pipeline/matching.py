@@ -409,7 +409,7 @@ class PrototypeMatcher:
         """
         pipeline = self.pipeline
         emb = pipeline.model.encode([utterance], use_multiprocessing=False)[0]
-        label_scores = pipeline.prototype_store.scores(emb, lang=lang)
+        label_scores = pipeline.prototype_store.scores(emb, lang=lang, text=utterance)
         special = pipeline._allowed_special_labels(message)
         # the label as secondary key keeps ties deterministic: registration
         # order (a bus-executor race) must never decide the winner

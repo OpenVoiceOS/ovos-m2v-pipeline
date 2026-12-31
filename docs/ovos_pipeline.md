@@ -151,6 +151,32 @@ in `ovos_m2v_pipeline/strategies.py`.
 `max_over_all` is the default, so an existing `.npz` cache and tuned
 thresholds stay valid under it.
 
+### More than 2000 sentences
+
+Prototype mode makes example sentences from the lines of an `.intent` file. The
+options of a line multiply: a line with 4 alternatives, 5 optional forms and
+200 entity values gives 4000 sentences. The plugin stores at most 2000 sentences
+for each intent in each language. Above that limit it stores a sample and logs
+`samples exceed the ingest bound`:
+
+1. Plain lines come first. A plain line has no `( )`, `[ ]`, `{ }` or `|`.
+2. Sentences from `(a|b)` and `[optional]` parts, with no `{slot}`, come next.
+   Up to 1000 of them have a sure place.
+3. The other sentences take the remaining places at regular steps. A line that
+   gives more sentences gets more places, and a small line can get none.
+
+The intent still works. With the default settings, a sentence that the sample
+leaves out still scores 1.0 when the user says the same words. Capitals and
+punctuation do not matter. A sentence that is only similar to it can score
+lower.
+
+Two cases have no such score. One line that gives more than 2000 sentences by
+itself is cut to 2000 first. A `prototype_k`, or a `prototype_strategy` other
+than `max_over_all`, turns the exact match off.
+
+To stay under the limit, use fewer alternatives in one line and a shorter
+`.entity` file. Write the most important sentences as plain lines.
+
 ## Prototype cache
 
 Prototype mode re-encodes a skill's templates on every boot unless a cache

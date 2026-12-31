@@ -5,15 +5,15 @@ from ovos_bus_client.message import Message
 from ovos_bus_client.session import SessionManager
 from ovos_spec_tools import split_unspaced
 from ovos_spec_tools.language import standardize_lang
-from itertools import islice
-from ovos_spec_tools.expansion import iter_expand, strip_type_prefixes
+from ovos_spec_tools.expansion import strip_type_prefixes
 from ovos_utils.log import LOG
 from ovos_m2v_pipeline.cache import compute_cache_key
 from ovos_m2v_pipeline.slots import (
     SLOT_RE as _SLOT_RE,
     MAX_ENTITY_EXPANSIONS,
+    cap_keep,
     drop_free_slots,
-    literal_keep,
+    expand_templates,
 )
 from ovos_m2v_pipeline.intent_files import _parse_intent_file, _raw_intent_lines
 from ovos_m2v_pipeline.matching import _SPECIAL_LABELS, _SPECIAL_LABEL_PIPELINES
@@ -379,7 +379,8 @@ class RegistrationMixin:
                  "strategy": self._prototype_strategy.value,
                  "max_expansions": MAX_ENTITY_EXPANSIONS,
                  "free_slots": "dropped",
-                 "text": "word_sequence"},
+                 "text": "word_sequence",
+                 "cap_keep": "slot_free"},
                 raw_samples, entity_values, lang=lang,
             )
         except Exception as exc:
@@ -475,21 +476,11 @@ class RegistrationMixin:
         """The expansion and prototype half of ``_handle_register_padatious``."""
         if inline:
             raw_samples: List[str] = list(inline)
-            literals = literal_keep(inline)
-            sentences: List[str] = []
-            for s in inline:
-                try:
-                    produced = list(islice(iter_expand(s),
-                                           MAX_ENTITY_EXPANSIONS))
-                except Exception as exc:
-                    LOG.warning(f"skipping malformed template {s!r}: {exc} {ctx}")
-                else:
-                    sentences.extend(produced)
+            sentences: List[str] = expand_templates(inline, ctx)
         else:
             file_name: str = message.data.get("file_name", "")
             raw_samples = ([strip_type_prefixes(s) for s in _raw_intent_lines(file_name)]
                            if file_name else [])
-            literals = literal_keep(raw_samples)
             sentences = ([strip_type_prefixes(s) for s in _parse_intent_file(file_name, ctx)]
                         if file_name else [])
 
@@ -512,6 +503,7 @@ class RegistrationMixin:
         if slots and not reg_lang:
             LOG.warning(f"rejecting registration: missing lang {ctx}")
             raise _RegistrationRejected()
+        keep = cap_keep(raw_samples, sentences)
         sentences = drop_free_slots(
             self._expand_entities(sentences, skill_id, reg_lang))
         entity_values = self._entity_values(skill_id, slots, reg_lang)
@@ -519,7 +511,7 @@ class RegistrationMixin:
         if (cache_key is not None
                 and self._prebuilt_validated
                 and self._prebuilt_cache_keys.get(name) == cache_key
-                and self._install_prebuilt_label(name, reg_lang)):
+                and self._install_prebuilt_label(name, reg_lang, sentences)):
             # A prebuilt artifact already carries centroids for this exact
             # registration (same model, same model2vec version, same raw
             # templates/entities -- the identical condition that would make
@@ -531,7 +523,7 @@ class RegistrationMixin:
             return
         try:
             n = self._add_prototypes(name, sentences, self._prototype_k, cache_key,
-                                     lang=reg_lang, keep=literals)
+                                     lang=reg_lang, keep=keep)
         except Exception as exc:
             LOG.error(f"Failed to add prototypes for Padatious intent "
                       f"'{name}': {exc}")

@@ -1,44 +1,18 @@
 from typing import List
-from itertools import islice
-from ovos_spec_tools.expansion import iter_expand
 from ovos_utils.log import LOG
-from ovos_m2v_pipeline.slots import MAX_ENTITY_EXPANSIONS
+from ovos_m2v_pipeline.slots import expand_templates
 
 def _parse_intent_file(path: str, ctx: str = "") -> List[str]:
-    """Return expanded, non-empty, non-comment lines from a Padatious ``.intent`` file.
-
-    Template syntax (``(a|b)``, ``[optional]``) is expanded via
-    ``ovos_spec_tools.expansion.expand`` so that every concrete
-    utterance variant is represented as a separate prototype.
-
-    A line that is not parsable as OVOS-INTENT-1 grammar is logged and
-    skipped so that a single bad template never discards the rest of the
-    file (OVOS-INTENT-4 §6.3); *ctx* carries the §5.3 identifier fields
-    for those warnings.
-    """
+    """Return expanded, non-empty, non-comment lines from a Padatious
+    ``.intent`` file; see ``expand_templates`` for the bound and for a line
+    that does not parse."""
     try:
-        sentences: List[str] = []
         with open(path, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if line and not line.lstrip().startswith("#"):
-                    try:
-                        # lazy + bounded: a combinatorial template must
-                        # not materialize its full product just to be
-                        # sampled down at store ingest. iter_expand yields
-                        # before it validates, so collect into a local list
-                        # and keep it only once the template expands whole.
-                        produced = list(islice(iter_expand(line),
-                                               MAX_ENTITY_EXPANSIONS))
-                    except Exception as exc:
-                        LOG.warning(f"skipping malformed template {line!r}: "
-                                    f"{exc} {ctx}")
-                    else:
-                        sentences.extend(produced)
-        return sentences
+            lines = [line.strip() for line in fh]
     except OSError as exc:
         LOG.warning(f"Could not read intent file '{path}': {exc}")
         return []
+    return expand_templates((l for l in lines if l and not l.startswith("#")), ctx)
 
 
 def _raw_intent_lines(path: str) -> List[str]:
