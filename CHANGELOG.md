@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.38.3a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.3a1) (2027-01-02)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.2a4...0.38.3a1)
+
+**Merged pull requests:**
+
+- fix: know a keyword intent at once and read the manifests once for a burst [\#396](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/396) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- docs: remove the prerelease quirks page [\#395](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/395) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.38.2a4](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.38.2a4) (2026-12-28)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.38.2a3...0.38.2a4)
@@ -306,10 +315,6 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.31.0a1...0.31.1a1)
 
-**Merged pull requests:**
-
-- fix: a typed slot never ships as a placeholder, on either side [\#282](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/282) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [0.31.0a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.31.0a1) (2026-10-08)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.30.2a1...0.31.0a1)
@@ -374,17 +379,9 @@
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.29.2a2...0.29.3a1)
 
-**Merged pull requests:**
-
-- fix: the label floor is a ledger of named losses, not a count [\#281](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/281) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [0.29.2a2](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.29.2a2) (2026-09-28)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/compare/0.29.2a1...0.29.2a2)
-
-**Merged pull requests:**
-
-- perf: stream the corpus build instead of holding it in RAM [\#280](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/pull/280) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [0.29.2a1](https://github.com/OpenVoiceOS/ovos-m2v-pipeline/tree/0.29.2a1) (2026-09-28)
 
