@@ -55,6 +55,11 @@ _SPECIAL_LABEL_MAP: Dict[str, Tuple[str, str]] = {
 }
 
 
+#: after these the manifests can name other intents
+_SYNC_TOPICS = ("mycroft.ready", "padatious:register_intent", "register_intent",
+                "detach_intent", "detach_skill")
+
+
 class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
                               MatchingMixin, ConfidenceMatcherPipeline):
     """A pipeline that integrates Model2Vec with OVOS for intent matching.
@@ -176,7 +181,8 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
             manifest_valid = manifest.get("valid_labels")
             if isinstance(manifest_valid, list):
                 self.valid_labels = manifest_valid
-        self._syncing = False
+        self._sync_lock = threading.Lock()
+        self._sync_timer = threading.Timer(0, self._sync_intents)
         #: OVOS-INTENT-4 §7 entity value sets, keyed by the owning skill_id
         #: (§8.3 targets (skill_id, entity_name, lang)): one skill's entity
         #: never fills or removes another skill's.
@@ -368,11 +374,8 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
                 self._low_prototype = Model2VecPrototypePipeline(self.bus, proto_cfg)
 
             # Register event handlers for intent synchronization
-            self.bus.on("mycroft.ready", self.handle_sync_intents)
-            self.bus.on("padatious:register_intent", self.handle_sync_intents)
-            self.bus.on("register_intent", self.handle_sync_intents)
-            self.bus.on("detach_intent", self.handle_sync_intents)
-            self.bus.on("detach_skill", self.handle_sync_intents)
+            for topic in _SYNC_TOPICS:
+                self.bus.on(topic, self.handle_sync_intents)
             # OVOS-INTENT-4 registration topics. In classifier mode the model
             # is frozen, so registrations only (de)gate which trained classes
             # are eligible — exactly like the legacy manifest sync above.
@@ -389,6 +392,12 @@ class Model2VecIntentPipeline(ModelMixin, RegistrationMixin, Intent4Mixin,
 
         if preload:
             self._ensure_model(background_ok=False)
+
+    def shutdown(self) -> None:
+        if self.prototype_store is None:
+            for topic in _SYNC_TOPICS:
+                self.bus.remove(topic, self.handle_sync_intents)
+            self._sync_timer.cancel()
 
 
 class Model2VecPrototypePipeline(Model2VecIntentPipeline):

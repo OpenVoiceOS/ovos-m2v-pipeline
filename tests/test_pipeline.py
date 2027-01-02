@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -239,31 +240,113 @@ class TestGetPadatiousIntents(unittest.TestCase):
 
 
 class TestHandleSyncIntents(unittest.TestCase):
-    def test_debounce_while_syncing(self):
-        p = _make_pipeline()
-        p._syncing = True
-        p._get_adapt_intents = MagicMock()
-        p.handle_sync_intents(Message("test"))
-        p._get_adapt_intents.assert_not_called()
+    """The names come with each registration, and one look at the manifests of
+    Adapt and Padatious follows a burst."""
 
-    def test_syncs_intents(self):
-        p = _make_pipeline()
-        p._get_adapt_intents = MagicMock(return_value=["skill:adapt_intent"])
-        p._get_padatious_intents = MagicMock(return_value=["skill:pad_intent"])
-        with patch("ovos_m2v_pipeline.registration.time") as mock_time:
-            mock_time.sleep = MagicMock()
-            p.handle_sync_intents(Message("test"))
-        self.assertIn("skill:adapt_intent", p.intents)
-        self.assertIn("skill:pad_intent", p.intents)
-        self.assertFalse(p._syncing)
+    DELAY = 0.2
 
-    def test_handles_runtime_error_gracefully(self):
-        p = _make_pipeline()
-        p._get_adapt_intents = MagicMock(side_effect=RuntimeError("bus timeout"))
-        with patch("ovos_m2v_pipeline.registration.time") as mock_time:
-            mock_time.sleep = MagicMock()
-            p.handle_sync_intents(Message("test"))  # must not raise
-        self.assertFalse(p._syncing)
+    def setUp(self):
+        patcher = patch("ovos_m2v_pipeline.registration._SYNC_DELAY_S", self.DELAY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.pipeline = _make_pipeline(config={"timeout": 0.1})
+        self.bus = self.pipeline.bus
+        self.manifest = []
+        self.asked = []
+        self.during_query = lambda: None
+        self.bus.on("intent.service.adapt.manifest.get", self._adapt)
+        self.bus.on("intent.service.padatious.manifest.get", self._padatious)
+
+    def _adapt(self, message):
+        self.asked.append(message)
+        names = [{"name": name} for name in self.manifest]
+        self.during_query()
+        self.bus.emit(message.reply("intent.service.adapt.manifest", {"intents": names}))
+
+    def _padatious(self, message):
+        self.bus.emit(message.reply("intent.service.padatious.manifest", {"intents": []}))
+
+    def _register(self, name):
+        self.manifest.append(name)
+        self.bus.emit(Message("register_intent", {"name": name}))
+
+    def _unload(self, skill_id):
+        self.manifest[:] = [n for n in self.manifest if not n.startswith(skill_id)]
+        self.bus.emit(Message("detach_skill", {"skill_id": skill_id}))
+
+    def _settle(self):
+        """Wait until no look at the manifests is due."""
+        while self.pipeline._sync_timer.is_alive():
+            self.pipeline._sync_timer.join()
+
+    def test_a_burst_blocks_no_registration_and_asks_once(self):
+        names = {f"skill:intent_{i}" for i in range(30)}
+        start = time.monotonic()
+        for name in names:
+            self._register(name)
+        self.assertLess(time.monotonic() - start, self.DELAY)
+        self.assertEqual(self.pipeline.intents, names)
+        self._settle()
+        self.assertEqual(self.pipeline.intents, names)
+        self.assertEqual(len(self.asked), 1)
+
+    def test_a_skill_that_loads_later_is_known(self):
+        self._register("early:intent")
+        self._settle()
+        self._register("late:intent")
+        self.assertEqual(self.pipeline.intents, {"early:intent", "late:intent"})
+        self._settle()
+        self.assertEqual(self.pipeline.intents, {"early:intent", "late:intent"})
+
+    def test_an_intent_that_registers_during_the_query_is_not_lost(self):
+        def late():
+            self.during_query = lambda: None
+            self._register("late:intent")
+        self.during_query = late
+        self._register("early:intent")
+        first = self.pipeline._sync_timer
+        first.join()
+        self.assertEqual(self.pipeline.intents, {"early:intent", "late:intent"})
+        self._settle()
+        self.assertEqual(self.pipeline.intents, {"early:intent", "late:intent"})
+
+    def test_a_skill_that_is_unloaded_during_the_wait_is_gone(self):
+        self._register("gone:intent")
+        self._register("kept:intent")
+        self._unload("gone")
+        self._settle()
+        self.assertEqual(self.pipeline.intents, {"kept:intent"})
+
+    def test_a_skill_that_is_unloaded_during_the_query_is_gone(self):
+        def unload():
+            self.during_query = lambda: None
+            self._unload("gone")
+        self.during_query = unload
+        self._register("gone:intent")
+        self._register("kept:intent")
+        self._settle()
+        self.assertEqual(self.pipeline.intents, {"kept:intent"})
+
+    def test_a_manifest_that_never_comes_loses_no_name(self):
+        self.bus.remove("intent.service.padatious.manifest.get", self._padatious)
+        self._register("skill:intent")
+        self._settle()
+        self.assertEqual(self.pipeline.intents, {"skill:intent"})
+        self.assertEqual(len(self.asked), 1)
+
+    def test_no_query_follows_a_shutdown(self):
+        self._register("skill:intent")
+        self.pipeline.shutdown()
+        self._unload("skill")
+        self._settle()
+        self.assertEqual(self.asked, [])
+
+    def test_an_ignored_name_is_not_added(self):
+        self.pipeline.ignore_labels = ["skill:ignored"]
+        self._register("skill:ignored")
+        self.assertEqual(self.pipeline.intents, set())
+        self._settle()
+        self.assertEqual(self.pipeline.intents, set())
 
 
 # ---------------------------------------------------------------------------
