@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+from importlib.util import find_spec
 from pathlib import Path
 import numpy as np
 from typing import Any, List, Optional, Union, Dict
@@ -109,13 +110,30 @@ def load_shared_model(model_path: str, mode: str) -> Any:
             LOG.info(f"Loaded classifier head of '{model_path}' onto the "
                      f"embedding in memory")
         else:
-            pipeline = StaticModelPipeline.from_pretrained(model_path)
+            pipeline = _load_whole_classifier(model_path)
             _SHARED_MODELS[model_path] = {"pipeline": pipeline,
                                           "embedding": pipeline.model}
             _SHARED_MODEL_LOADS += 1
             LOG.info(f"Loaded classifier model '{model_path}' "
                      f"({_SHARED_MODEL_LOADS} in memory)")
         return pipeline
+
+
+def _load_whole_classifier(model_path: str) -> StaticModelPipeline:
+    """Load embedding and head together. A legacy ``pipeline.skops`` head
+    without the ``legacy`` extra raises an ``ImportError`` that names it."""
+    try:
+        return StaticModelPipeline.from_pretrained(model_path)
+    except ImportError as e:
+        missing = [dist for dist, module in (("scikit-learn", "sklearn"), ("skops", "skops"))
+                   if find_spec(module) is None]
+        if not missing or not (Path(model_path) / "pipeline.skops").is_file():
+            raise
+        raise ImportError(
+            f"The classifier head of '{model_path}' is in the legacy "
+            f"`pipeline.skops` format, which needs {' and '.join(missing)}. "
+            f"Install the extra: `pip install \"ovos-m2v-pipeline[legacy]\"`, "
+            f"or use a model that has a `head.safetensors` file.") from e
 
 
 def _classifier_on(embedding: Any, model_path: str) -> StaticModelPipeline:
@@ -130,7 +148,7 @@ def _classifier_on(embedding: Any, model_path: str) -> StaticModelPipeline:
     """
     head_path = Path(model_path) / "head.safetensors"
     if not head_path.is_file():
-        pipeline = StaticModelPipeline.from_pretrained(model_path)
+        pipeline = _load_whole_classifier(model_path)
         pipeline.model = embedding
         return pipeline
     head_config = embedding.config.get("head_config", {})
