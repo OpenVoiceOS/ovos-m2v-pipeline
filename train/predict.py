@@ -1,45 +1,35 @@
-from model2vec.inference import StaticModelPipeline
+#!/usr/bin/env python3
+"""Print the most probable intent labels of sentences, to check a trained model.
+
+    python train/predict.py <model> "do you know the time"
+"""
+import argparse
 from time import monotonic
 
-s = monotonic()
-
-# Load a pretrained Model2Vec model
-model = StaticModelPipeline.from_pretrained("/home/miro/PycharmProjects/NLP/distilintent/m2v_intents_potion-base-2M")
-e = monotonic()
-print(f"took {e - s} seconds to load model")
+from model2vec.inference import StaticModelPipeline
 
 
-# Predict labels
-inputs = ["do you know the time"]
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("model", help="folder that train.py wrote, or a Hugging Face model name")
+    ap.add_argument("sentence", nargs="+")
+    ap.add_argument("--top", type=int, default=5, help="labels to print for each sentence")
+    args = ap.parse_args()
 
-s = monotonic()
-predicted = model.predict(inputs)
-e = monotonic()
-print(f"took {e - s} seconds to predict")
-print(predicted)
+    start = monotonic()
+    model = StaticModelPipeline.from_pretrained(args.model)
+    print(f"took {monotonic() - start} seconds to load model")
 
-# Get class probabilities
-probs = model.predict_proba(inputs)  # shape: (n_samples, n_classes)
+    start = monotonic()
+    probs = model.predict_proba(args.sentence)  # shape: (n_samples, n_classes)
+    print(f"took {monotonic() - start} seconds to predict")
 
-# Associate predictions with labels
-for input_text, prob_row in zip(inputs, probs):
-    print(f"\nInput: {input_text}")
-    # Zip together class labels with their probabilities
-    class_probs = list(zip(model.classes_, prob_row))
-    # Sort by probability descending
-    class_probs.sort(key=lambda x: x[1], reverse=True)
-    for label, prob in class_probs[:5]:  # top 5
-        print(f"  {label}: {prob:.4f}")
+    for sentence, row in zip(args.sentence, probs):
+        print(f"\nInput: {sentence}")
+        ranked = sorted(zip(model.classes_, row), key=lambda x: x[1], reverse=True)
+        for label, prob in ranked[:args.top]:
+            print(f"  {label}: {prob:.4f}")
 
-# output:
-#
-# took 0.13661377097014338 seconds to load model
-# took 0.003044468001462519 seconds to predict
-# ['ovos-skill-date-time.openvoiceos:what.time.is.it.intent']
-#
-# Input: do you know the time
-#   ovos-skill-date-time.openvoiceos:what.time.is.it.intent: 0.9135
-#   ovos-skill-naptime.openvoiceos:naptime.intent: 0.0205
-#   ovos-skill-dictation.openvoiceos:start_dictation.intent: 0.0167
-#   ovos-skill-hello-world.openvoiceos:Greetings.intent: 0.0081
-#   ovos-skill-personal.OpenVoiceOS:WhoAreYou.intent: 0.0057
+
+if __name__ == "__main__":
+    main()
