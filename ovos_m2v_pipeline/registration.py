@@ -1,4 +1,4 @@
-import time
+import threading
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Dict, Tuple
 from ovos_bus_client.message import Message
@@ -21,6 +21,9 @@ from ovos_m2v_pipeline.matching import _SPECIAL_LABELS, _SPECIAL_LABEL_PIPELINES
 #: how long a copy of a registration waits for an identical copy that another
 #: bus handler thread is applying; past it the copy is applied again
 _REGISTRATION_WAIT_S = 5.0
+
+#: quiet time after the last (de)registration before the manifests are read
+_SYNC_DELAY_S = 3.0
 
 
 class _RegistrationRejected(Exception):
@@ -301,27 +304,27 @@ class RegistrationMixin:
         return [i for i in res.data["intents"] if i not in self.ignore_labels]
 
     def handle_sync_intents(self, message: Message) -> None:
-        """
-        Synchronizes registered intents when new skills are loaded or existing ones are detached.
+        """Add the name of a registration at once, and read the manifests when
+        no more (de)registrations come."""
+        with self._sync_lock:
+            self._handle_register_adapt(message)
+            self._sync_timer.cancel()
+            self._sync_timer = threading.Timer(_SYNC_DELAY_S, self._sync_intents)
+            self._sync_timer.daemon = True
+            self._sync_timer.start()
 
-        Args:
-            message: The message that triggered intent synchronization.
-        """
-        # Sync newly (de)registered intents with debounce
-        if self._syncing:
-            return
-        self._syncing = True
+    def _sync_intents(self) -> None:
+        """Replace the intent names with the names in the manifests."""
+        timeout = self.config.get("timeout", 1)
         try:
-            time.sleep(3)
-            timeout = self.config.get("timeout", 1)
-            self.intents = set(
-                self._get_adapt_intents(timeout) + self._get_padatious_intents(timeout)
-            )
-            LOG.debug(f"Model2Vec registered intents: {len(self.intents)}")
+            intents = self._get_adapt_intents(timeout) + self._get_padatious_intents(timeout)
         except RuntimeError:
-            pass
-        finally:
-            self._syncing = False
+            return
+        with self._sync_lock:
+            # a (de)registration during the query made these manifests old
+            if self._sync_timer is threading.current_thread():
+                self.intents = set(intents)
+                LOG.debug(f"Model2Vec registered intents: {len(self.intents)}")
 
     def _allowed_special_labels(self, message: Optional[Message]) -> set:
         """Return the special labels enabled by the caller's session pipeline.
@@ -541,7 +544,7 @@ class RegistrationMixin:
         LOG.debug(f"Prototype store: added {n} prototype(s) for '{name}'")
 
     def _handle_register_adapt(self, message: Message) -> None:
-        """Track Adapt intent labels (no example sentences -> no prototypes)."""
+        """Track the name of a legacy registration."""
         name: str = message.data.get("name", "")
         if name and name not in self.ignore_labels:
             self.intents.add(name)
